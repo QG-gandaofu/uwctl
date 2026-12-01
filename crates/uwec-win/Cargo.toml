@@ -1,0 +1,18 @@
+[package]
+name = "uwec-win"
+description = "Windows transport for uwec: the EC through ACPI-WMI (root\\WMI\\AcpiTest_MULong.GetSetULong)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Without this feature the transport cannot write to the EC at all.
+writes = []
+
+[dependencies]
+uwec.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+serde = { version = "1", features = ["derive"] }
+wmi = "0.18.4"

@@ -1,0 +1,18 @@
+# build results
+/target/
+/packaging/uwctl-setup/target/
+/dist/
+
+# run-time output: logs, screenshots (they show the desktop), transcripts
+# (they contain the user and computer name)
+/logs/
+*.log
+
+# copies of third-party sources consulted for the protocol; not ours to publish
+/docs/refs/
+
+# this one carries the computer's name in the WMI object paths
+/docs/validation/instances-probe.txt
+
+*.pdb
+Cargo.lock.bak

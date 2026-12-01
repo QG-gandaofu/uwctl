@@ -1,0 +1,27 @@
+# 2026-12-01T01:01:35Z uwctl mode office --yes --out E:\uwctl\docs\validation\tw-20261201-085947-mode-office.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+reg     change                    now   after   mask
+0x783  PL1 (W)                0x50 -> 0x23   0xFF
+0x784  PL2 (W)                0x50 -> 0x23   0xFF
+0x785  PL4 (W)                0xA5 -> 0x6E   0xFF
+0x7C5  fan control 0x7C5      0x80 -> 0x00   0x80
+0x7C6  fan table: detach      0x04 -> 0x00   0x04
+0x7C6  fan control 0x7C6      0x04 -> 0x07   0x07
+0x751  mode: office           0x00 -> 0xA0   0xB0
+0xF00-0xF5F fan table: office:    96 bytes; only the ones that differ are written, each read back
+0x783  0x50 -> 0x23, read back OK
+0x784  0x50 -> 0x23, read back OK
+0x785  0xA5 -> 0x6E, read back OK
+0x7C5  0x80 -> 0x00, read back OK
+0x7C6  0x04 -> 0x00, read back OK
+0x7C6  0x00 -> 0x07, read back OK
+0x751  0x00 -> 0xA0, read back OK
+0xF00-0xF5F fan-curve table: 44 bytes written, 52 already equal, every write read back OK
+mode             office applied: power limits, fan control bits, the OEM's office fan-curve table and the mode byte
+mode            office  (FAN_MODE 0xA0)
+fan boost       off
+CPU     60 °C   fan 2087 rpm   duty  30 %
+GPU     47 °C   fan 2093 rpm   duty  30 %
+gpu (driver)    load 0 %, 6.8 W; temperature from the NVIDIA driver
+power           on AC, battery 100 %
+elapsed          33.0 s

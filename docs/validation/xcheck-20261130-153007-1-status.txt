@@ -1,0 +1,3 @@
+# 2026-11-30T07:30:15Z uwctl raw dump 0x75B 0x75C --format pairs --out E:\uwctl\docs\validation\xcheck-20261130-153007-1-status.txt
+0x75B=3C
+0x75C=3C

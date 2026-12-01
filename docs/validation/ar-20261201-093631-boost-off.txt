@@ -1,0 +1,13 @@
+# 2026-12-01T01:37:33Z uwctl boost off --yes --out E:\uwctl\docs\validation\ar-20261201-093631-boost-off.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+reg     change                    now   after   mask
+0x751  Fan Boost off          0x40 -> 0x00   0x40
+0x751  0x40 -> 0x00, read back OK
+fan boost        stopped (0x768 bit 2 clear)
+mode            gaming  (FAN_MODE 0x00)
+fan boost       off
+CPU     74 °C   fan 3363 rpm   duty  49 %
+GPU     45 °C   fan 3134 rpm   duty  39 %
+gpu (driver)    load 0 %, 6.7 W; temperature from the NVIDIA driver
+power           on AC, battery 100 %
+elapsed          3.9 s

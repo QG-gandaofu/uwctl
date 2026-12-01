@@ -1,0 +1,7 @@
+# 2026-11-30T07:24:13Z uwctl status --timing --out E:\uwctl\docs\validation\status.txt
+mode            gaming  (FAN_MODE 0x00)
+fan boost       off
+CPU     69 °C   fan 3831 rpm   duty  52 %
+GPU     32 °C   fan 2126 rpm   duty  30 %
+power           on AC, battery 100 %
+timing          12 reads in 1538 ms (128 ms per read)

@@ -1,0 +1,11 @@
+# 2026-11-30T08:30:37Z uwctl mode office --out E:\uwctl\docs\validation\fw-20261130-162956-dry-mode.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+reg     change                    now   after   mask
+0x783  PL1 (W)                0x50 -> 0x23   0xFF
+0x784  PL2 (W)                0x50 -> 0x23   0xFF
+0x785  PL4 (W)                0xA5 -> 0x6E   0xFF
+0x7C5  fan control 0x7C5      0x80 -> 0x00   0x80
+0x7C6  fan control 0x7C6      0x04 -> 0x07   0x07
+0x751  mode: office           0x00 -> 0xA0   0xB0
+note: the OEM console is running; --yes would be refused until it is stopped (or --coexist is given)
+dry run: nothing was written (add --yes to apply)

@@ -1,0 +1,28 @@
+# 2026-12-01T01:50:43Z uwctl mode gaming --yes --out E:\uwctl\docs\validation\act-20261201-094636-mode-gaming.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+EC activation   0x741 bit 0 set
+reg     change                    now   after   mask
+0x785  PL4 (W)                0x6E -> 0xA5   0xFF
+0x784  PL2 (W)                0x23 -> 0x50   0xFF
+0x783  PL1 (W)                0x23 -> 0x50   0xFF
+0x7C5  fan control 0x7C5      0x00 -> 0x80   0x80
+0x7C6  fan table: detach      0x07 -> 0x03   0x04
+0x7C6  fan control 0x7C6      0x07 -> 0x04   0x07
+0x751  mode: gaming           0xA0 -> 0x00   0xB0
+0xF00-0xF5F fan table: gaming:    96 bytes; only the ones that differ are written, each read back
+0x785  0x6E -> 0xA5, read back OK
+0x784  0x23 -> 0x50, read back OK
+0x783  0x23 -> 0x50, read back OK
+0x7C5  0x00 -> 0x80, read back OK
+0x7C6  0x07 -> 0x03, read back OK
+0x7C6  0x03 -> 0x04, read back OK
+0x751  0xA0 -> 0x00, read back OK
+0xF00-0xF5F fan-curve table: 44 bytes written, 52 already equal, every write read back OK
+mode             gaming applied: power limits, fan control bits, the OEM's gaming fan-curve table and the mode byte
+mode            gaming  (FAN_MODE 0x00)
+fan boost       off
+CPU     55 °C   fan 2101 rpm   duty  30 %
+GPU     49 °C   fan    0 rpm   duty   1 %
+gpu (driver)    load 0 %, 6.8 W; temperature from the NVIDIA driver
+power           on AC, battery 100 %
+elapsed          33.1 s

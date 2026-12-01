@@ -1,0 +1,13 @@
+# 2026-12-01T01:47:33Z uwctl activate --yes --out E:\uwctl\docs\validation\act-20261201-094636-activate.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+reg     change                    now   after   mask
+0x741  EC activation          0x82 -> 0x83   0x01
+0x741  0x82 -> 0x83, read back OK
+EC activation    set (0x741 bit 0)
+mode            gaming  (FAN_MODE 0x00)
+fan boost       off
+CPU     51 °C   fan 2105 rpm   duty  30 %
+GPU     45 °C   fan 2093 rpm   duty  30 %
+gpu (driver)    load 0 %, 6.7 W; temperature from the NVIDIA driver
+power           on AC, battery 100 %
+elapsed          3.8 s

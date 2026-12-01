@@ -1,0 +1,36 @@
+# 2026-11-30T07:22:52Z uwctl raw dump 0x1800 0x180F --format pairs --timing --out E:\uwctl\docs\validation\high-addresses.txt
+0x1800=??
+0x1801=??
+0x1802=??
+0x1803=??
+0x1804=??
+0x1805=??
+0x1806=??
+0x1807=??
+0x1808=??
+0x1809=??
+0x180A=??
+0x180B=??
+0x180C=??
+0x180D=??
+0x180E=??
+0x180F=??
+timing          16 reads in 8 ms (0 ms per read)
+# 2026-11-30T07:25:38Z uwctl raw dump 0x1800 0x180F --format pairs --timing --out E:\uwctl\docs\validation\high-addresses.txt
+0x1800=E0
+0x1801=C8
+0x1802=00
+0x1803=03
+0x1804=4B
+0x1805=03
+0x1806=00
+0x1807=00
+0x1808=03
+0x1809=3C
+0x180A=00
+0x180B=0F
+0x180C=10
+0x180D=40
+0x180E=00
+0x180F=00
+timing          16 reads in 2033 ms (127 ms per read)

@@ -1,0 +1,13 @@
+# 2026-12-01T01:46:41Z uwctl mode office --out E:\uwctl\docs\validation\act-20261201-094636-dryrun.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+EC activation   0x741 bit 0 clear: it is set first, the EC drops power limits without it
+reg     change                    now   after   mask
+0x785  PL4 (W)                0x00 -> 0x6E   0xFF
+0x784  PL2 (W)                0x00 -> 0x23   0xFF
+0x783  PL1 (W)                0x00 -> 0x23   0xFF
+0x7C5  fan control 0x7C5      0x80 -> 0x00   0x80
+0x7C6  fan table: detach      0x04 -> 0x00   0x04
+0x7C6  fan control 0x7C6      0x04 -> 0x07   0x07
+0x751  mode: office           0x00 -> 0xA0   0xB0
+0xF00-0xF5F fan table: office:    96 bytes; only the ones that differ are written, each read back
+dry run: nothing was written (add --yes to apply)

@@ -1,0 +1,15 @@
+# 2026-11-30T07:24:12Z uwctl id --timing --out E:\uwctl\docs\validation\id.txt
+transport       wmi  (root\WMI\AcpiTest_MULong.GetSetULong)
+instance        ACPI\PNP0C14\1_1
+project id      0x10  GK7NXXR  (documented project)
+gm5tg family    yes
+ec version      0x46.0x00  (70.0)
+bios project    0x36
+system id       0xC8
+module ids      0x90 / gpu 0x00 / kb 0x01
+ec caps         0x6C  RamFan 1.5 (fan tables in RAM)
+adapter caps    0x00  turbo supported: no
+fan mode        0x00  gaming  boost off
+ap exist        0x83  control app present: yes
+default mode    0x9F  default is gaming
+timing          13 reads in 1661 ms (128 ms per read)

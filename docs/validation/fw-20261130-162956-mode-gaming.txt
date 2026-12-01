@@ -1,0 +1,23 @@
+# 2026-11-30T08:33:13Z uwctl mode gaming --yes --out E:\uwctl\docs\validation\fw-20261130-162956-mode-gaming.txt
+board            project 0x10  GK7NXXR, EC 0x46.0x00
+reg     change                    now   after   mask
+0x783  PL1 (W)                0x23 -> 0x50   0xFF
+0x784  PL2 (W)                0x23 -> 0x50   0xFF
+0x785  PL4 (W)                0x6E -> 0xA5   0xFF
+0x7C5  fan control 0x7C5      0x00 -> 0x80   0x80
+0x7C6  fan control 0x7C6      0x07 -> 0x04   0x07
+0x751  mode: gaming           0xA0 -> 0x00   0xB0
+0x783  0x23 -> 0x50, read back OK
+0x784  0x23 -> 0x50, read back OK
+0x785  0x6E -> 0xA5, read back OK
+0x7C5  0x00 -> 0x80, read back OK
+0x7C6  0x07 -> 0x04, read back OK
+0x751  0xA0 -> 0x00, read back OK
+mode             gaming applied (the fan-curve tables are not changed by this command)
+mode            gaming  (FAN_MODE 0x00)
+fan boost       off
+CPU     53 °C   fan 2124 rpm   duty  30 %
+GPU     -- °C   fan 2120 rpm   duty  30 %
+gpu temp         not read from the EC on this board (0x44F is not the GPU temperature); use nvidia-smi
+power           on AC, battery 100 %
+elapsed          7.8 s
