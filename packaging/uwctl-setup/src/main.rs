@@ -236,10 +236,19 @@ fn uninstall_entry(dir: &Path, setup: &Path) -> StepResult {
 /// Windows keeps a new tray icon in the overflow area until the user drags
 /// it out; the panel is opened by clicking the icon, so the icon of exactly
 /// this executable is set to always show as soon as Windows has noted it
-/// (it can take a few seconds after the panel started).
+/// (it can take a few seconds after the panel started). Windows records the
+/// program under Program Files with the folder's GUID in place of the path,
+/// so the match is on the last two path components.
 fn promote_icon(tray: &Path) -> StepResult {
     const KEY: &str = r"HKCU\Control Panel\NotifyIconSettings";
-    let exe = tray.display().to_string();
+    let mut suffix = PathBuf::new();
+    if let Some(dir) = tray.parent().and_then(Path::file_name) {
+        suffix.push(dir);
+    }
+    if let Some(file) = tray.file_name() {
+        suffix.push(file);
+    }
+    let suffix = format!("\\{}", suffix.display());
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(500));
         let Ok(text) = run("reg.exe", &["query", KEY, "/s", "/v", "ExecutablePath"]) else { continue };
@@ -248,13 +257,13 @@ fn promote_icon(tray: &Path) -> StepResult {
             let line = line.trim();
             if line.starts_with("HKEY") {
                 key = line.to_string();
-            } else if line.ends_with(&exe) {
+            } else if line.ends_with(&suffix) {
                 run("reg.exe", &["add", &key, "/v", "IsPromoted", "/t", "REG_DWORD", "/d", "1", "/f"])?;
                 return Ok(());
             }
         }
     }
-    Err(format!("Windows did not note the tray icon of {exe} within 20 s; it will be under the hidden icons"))
+    Err(format!("Windows did not note the tray icon of {} within 20 s; it will be under the hidden icons", tray.display()))
 }
 
 fn install(options: &Options) -> ExitCode {

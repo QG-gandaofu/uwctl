@@ -26,7 +26,7 @@ function Run([string]$exe, [string]$arguments) {
   # installer's child is the panel, which is meant to keep running
   $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden
   $null = $p.WaitForExit(240000)
-  "  $exe $arguments -> exit code $($p.ExitCode)"
+  Write-Host "  $exe $arguments -> exit code $($p.ExitCode)"
   return $p.ExitCode
 }
 
@@ -40,7 +40,7 @@ Expect (Test-Path $installed) "the installer was copied next to them"
 Expect ([bool](Get-ScheduledTask -TaskName "uwctl-mode" -ErrorAction SilentlyContinue)) "the logon task exists"
 Expect (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\uwctl") "the Apps & features entry exists"
 Expect ([bool](Get-Process uwctl-tray -ErrorAction SilentlyContinue)) "the panel is running"
-Expect (@(Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" | Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -eq "C:\Program Files\uwctl\uwctl-tray.exe" -and (Get-ItemProperty $_.PSPath).IsPromoted -eq 1 }).Count -eq 1) "the tray icon is set to always show"
+Expect (@(Get-ChildItem "HKCU:\Control Panel\NotifyIconSettings" | Where-Object { (Get-ItemProperty $_.PSPath).ExecutablePath -like "*\uwctl\uwctl-tray.exe" -and (Get-ItemProperty $_.PSPath).IsPromoted -eq 1 }).Count -ge 1) "the tray icon is set to always show (Windows records the path with the Program Files folder GUID)"
 
 ""
 "=== uninstall, started from the install directory ==="

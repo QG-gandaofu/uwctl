@@ -377,6 +377,11 @@ Two things that were wrong on the way and are worth remembering:
 - `Start-Process -Wait` in a test script waits for the children of the
   process too, and the installer's child is the panel, which is meant to
   keep running: wait for the process alone.
+- Windows records a tray program under Program Files in
+  `NotifyIconSettings` with the folder's GUID in place of the path
+  (`{6D809377-6AF0-444B-8957-A3773F02200E}\uwctl\uwctl-tray.exe`), so the
+  installer finds its entry by the last two path components, not by the
+  full path (checked by resetting `IsPromoted` to 0 before a run).
 
 A bug check the day of the install, `0x19C WIN32K_POWER_WATCHDOG_TIMEOUT`,
 was read from the dump with the debugger that ships with WinDbg
