@@ -4,6 +4,7 @@ description = "System-tray panel for the Uniwill/Tongfang EC: modes, Fan Boost, 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 default = []

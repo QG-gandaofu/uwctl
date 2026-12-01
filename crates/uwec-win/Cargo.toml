@@ -4,6 +4,7 @@ description = "Windows transport for uwec: the EC through ACPI-WMI (root\\WMI\\A
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 default = []

@@ -4,6 +4,7 @@ description = "Control and monitor the Uniwill/Tongfang EC: a replacement for th
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 default = []

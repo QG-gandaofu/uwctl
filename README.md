@@ -89,9 +89,9 @@ Set-Service GCUBridge -StartupType Manual     # 开机不再自动启动服务
 不用安装包、直接用 `target\release` 里刚编出来的程序时：
 
 ```powershell
-pwsh -NoProfile -File E:\uwctl\scripts\launch-install.ps1              # 启动时套用游戏模式（默认）
-pwsh -NoProfile -File E:\uwctl\scripts\launch-install.ps1 -Mode office  # 改成办公模式
-pwsh -NoProfile -File E:\uwctl\scripts\launch-install.ps1 -Remove       # 卸载任务并退出托盘程序
+pwsh -NoProfile -File scripts\launch-install.ps1              # 启动时套用游戏模式（默认）
+pwsh -NoProfile -File scripts\launch-install.ps1 -Mode office  # 改成办公模式
+pwsh -NoProfile -File scripts\launch-install.ps1 -Remove       # 卸载任务并退出托盘程序
 ```
 
 会弹一次 UAC。安装脚本把 `target\release\` 下的 `uwctl-tray.exe` 和 `uwctl.exe` 复制到 `dist\`，注册计划任务 `uwctl-mode`——登录 30 秒后以最高权限启动 `dist\uwctl-tray.exe`（电池供电时也运行，不设运行时长上限）——然后立刻通过任务把它启动一次作为自测，结果写进 `logs\install.log`。**重新编译之后要再跑一次安装脚本**，`dist\` 里的副本才会更新（它也会先退出正在运行的托盘程序）。
@@ -162,9 +162,11 @@ cargo check --workspace --target x86_64-unknown-linux-gnu --features uwctl/write
 
 不需要管理员权限的：`fake-drive.ps1` / `fake-shots.ps1`（驱动 `--fake --show` 的模拟面板并截图）、`osd-check.ps1`（触发大写锁定提示并截图）、`probe-point.ps1`（屏幕某点上是哪个窗口）、`key-probe.ps1` + `key-send.ps1`、`mouse-probe.ps1`（按键/鼠标注入能否到达窗口）、`shot.ps1`（截图）、`package-release.ps1`（把 release 文件整理到 `dist\release\`）。
 
-## 参考资料与许可
+## 许可
 
-用户态代码目前**没有声明许可证**，自用为主。实现只借鉴了 MIT 许可的项目和 Linux 内核文档里的接口事实，没有复制任何 GPL 项目或无许可证项目的代码。
+代码以 **MIT 许可证**发布（见 `LICENSE`）。实现只借鉴了 MIT 许可的项目和 Linux 内核文档里的接口事实，没有复制任何 GPL 项目或无许可证项目的代码。
+
+## 参考来源
 
 | 来源 | 许可证 | 用途 |
 |---|---|---|

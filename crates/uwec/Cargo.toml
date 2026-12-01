@@ -4,5 +4,6 @@ description = "Platform-independent core for the Uniwill/Tongfang EC: register m
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
