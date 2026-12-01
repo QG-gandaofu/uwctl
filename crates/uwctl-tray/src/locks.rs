@@ -1,5 +1,8 @@
-//! The lock keys the panel announces: which ones, their names, and what
-//! changed between two looks at the keyboard.
+//! The lock keys the panel announces: which ones, their names, what
+//! changed between two looks at the keyboard, and how to tell a real
+//! change from one that is undone at once.
+
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockKey {
@@ -70,6 +73,63 @@ pub fn announcement(key: LockKey, on: bool) -> (&'static str, &'static str) {
     (key.name(), if on { "On" } else { "Off" })
 }
 
+/// Reports a change of the lock keys only once it has lasted: a key that is
+/// remapped (PowerToys Keyboard Manager and the like) toggles its lock
+/// twice per press, on the press and again on the release, a few tens of
+/// milliseconds apart. The lock ends up as it was, and that is no change.
+#[derive(Debug)]
+pub struct Settler {
+    /// The state everything is in accord with.
+    settled: LockStates,
+    /// A state different from `settled`, and since when it has been seen.
+    candidate: Option<(LockStates, Instant)>,
+    settle: Duration,
+}
+
+impl Settler {
+    #[must_use]
+    pub fn new(settle: Duration) -> Self {
+        Self { settled: LockStates::default(), candidate: None, settle }
+    }
+
+    /// The state at the first look: nothing is announced for it.
+    pub fn start(&mut self, now: LockStates) {
+        self.settled = now;
+        self.candidate = None;
+    }
+
+    /// A look at the keys, taken at `at`. Returns the keys whose state has
+    /// been different from the settled state for at least `settle`, and
+    /// takes that state as the new settled one.
+    pub fn observe(&mut self, now: LockStates, at: Instant) -> Option<Vec<(LockKey, bool)>> {
+        if now == self.settled {
+            self.candidate = None;
+            return None;
+        }
+        match self.candidate {
+            Some((state, since)) if state == now => {
+                if at.saturating_duration_since(since) < self.settle {
+                    return None;
+                }
+                let changes = now.changes_from(self.settled);
+                self.settled = now;
+                self.candidate = None;
+                Some(changes)
+            }
+            _ => {
+                self.candidate = Some((now, at));
+                None
+            }
+        }
+    }
+
+    /// The state the next change is measured from.
+    #[must_use]
+    pub fn settled(&self) -> LockStates {
+        self.settled
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +165,59 @@ mod tests {
     fn the_announcement_names_the_key_and_the_state() {
         assert_eq!(announcement(LockKey::Caps, true), ("Caps Lock", "On"));
         assert_eq!(announcement(LockKey::Insert, false), ("Insert", "Off"));
+    }
+
+    #[test]
+    fn a_change_is_announced_once_it_has_lasted() {
+        let mut s = Settler::new(Duration::from_millis(350));
+        let t0 = Instant::now();
+        s.start(LockStates::default());
+        let mut on = LockStates::default();
+        on.set(LockKey::Caps, true);
+        assert_eq!(s.observe(on, t0), None, "the first look only starts the wait");
+        assert_eq!(s.observe(on, t0 + Duration::from_millis(150)), None, "not yet");
+        assert_eq!(s.observe(on, t0 + Duration::from_millis(300)), None, "still not");
+        assert_eq!(s.observe(on, t0 + Duration::from_millis(351)), Some(vec![(LockKey::Caps, true)]));
+        assert_eq!(s.settled(), on, "the new state is the reference now");
+        assert_eq!(s.observe(on, t0 + Duration::from_secs(2)), None, "and not announced again");
+        let mut off = on;
+        off.set(LockKey::Caps, false);
+        assert_eq!(s.observe(off, t0 + Duration::from_secs(3)), None);
+        assert_eq!(s.observe(off, t0 + Duration::from_millis(3_400)), Some(vec![(LockKey::Caps, false)]));
+    }
+
+    #[test]
+    fn a_toggle_that_is_undone_at_once_is_no_change() {
+        // what a remapped key does: the lock goes on at the press and off at the release
+        let mut s = Settler::new(Duration::from_millis(350));
+        let t0 = Instant::now();
+        let off = LockStates::default();
+        let mut on = off;
+        on.set(LockKey::Num, true);
+        s.start(off);
+        for (i, state) in [on, off, on, off, on, off].into_iter().enumerate() {
+            assert_eq!(s.observe(state, t0 + Duration::from_millis(150 * (i as u64 + 1))), None, "look {i}");
+        }
+        assert_eq!(s.settled(), off);
+        // and the next real change is still measured from the settled state
+        let mut caps = off;
+        caps.set(LockKey::Caps, true);
+        assert_eq!(s.observe(caps, t0 + Duration::from_millis(2_000)), None);
+        assert_eq!(s.observe(caps, t0 + Duration::from_millis(2_400)), Some(vec![(LockKey::Caps, true)]));
+    }
+
+    #[test]
+    fn a_change_while_another_is_pending_starts_the_wait_over() {
+        let mut s = Settler::new(Duration::from_millis(350));
+        let t0 = Instant::now();
+        s.start(LockStates::default());
+        let mut caps = LockStates::default();
+        caps.set(LockKey::Caps, true);
+        let mut both = caps;
+        both.set(LockKey::Num, true);
+        assert_eq!(s.observe(caps, t0), None);
+        assert_eq!(s.observe(both, t0 + Duration::from_millis(200)), None, "a different state: the wait starts again");
+        assert_eq!(s.observe(both, t0 + Duration::from_millis(520)), None, "only 320 ms in");
+        assert_eq!(s.observe(both, t0 + Duration::from_millis(560)), Some(vec![(LockKey::Caps, true), (LockKey::Num, true)]));
     }
 }

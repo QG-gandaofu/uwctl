@@ -16,8 +16,10 @@ use uwec_win::WmiTransport;
 #[cfg(test)]
 use uwec::regs;
 
-/// How often the sensors are read while nothing else is asked for.
-pub const POLL: Duration = Duration::from_secs(2);
+/// How often the sensors are read while nothing else is asked for. One
+/// read costs about 128 ms and the 11 sensor reads 1.4 s, so the EC is
+/// left alone for more than half of every interval.
+pub const POLL: Duration = Duration::from_secs(3);
 
 /// What the UI can ask the EC thread to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,10 +68,14 @@ pub fn serve(requests: Receiver<Request>, poll: Duration, stop: Arc<AtomicBool>,
         Ok(c) => c,
         Err(e) => return emit(Event::Unreachable(explain(e))),
     };
+    let mut poller = match Poller::new(&mut c) {
+        Ok(poller) => poller,
+        Err(e) => return emit(Event::Unreachable(explain(e))),
+    };
     while !stop.load(Ordering::Relaxed) {
         match requests.recv_timeout(poll) {
-            Ok(req) => step(&mut c, Some(req), &std::thread::sleep, &emit),
-            Err(RecvTimeoutError::Timeout) => step(&mut c, None, &std::thread::sleep, &emit),
+            Ok(req) => poller.turn(&mut c, Some(req), &std::thread::sleep, &emit),
+            Err(RecvTimeoutError::Timeout) => poller.turn(&mut c, None, &std::thread::sleep, &emit),
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
@@ -169,27 +175,53 @@ pub fn serve_fake(
     }
 }
 
-/// One turn of the EC thread: carry out `req` (or only read, when it is
-/// `None`) and end with a fresh [`Event::Reading`] as long as the EC answers.
-pub fn step(c: &mut Controller<'_>, req: Option<Request>, wait: &impl Fn(Duration), emit: &impl Fn(Event)) {
-    if let Some(req) = req {
-        let outcome = match req {
-            Request::Refresh => None,
-            Request::SetMode(mode) => Some(switch_mode(c, mode, wait, emit)),
-            Request::Boost(on) => Some(boost(c, on, wait)),
-        };
-        if let Some(outcome) = outcome {
-            emit(Event::Finished(outcome));
-        }
-    }
-    match read(c) {
-        Ok(reading) => emit(Event::Reading(Box::new(reading))),
-        Err(e) => emit(Event::Finished(Err(format!("cannot read the EC: {e}")))),
-    }
+/// The turn-to-turn memory of the EC thread. The activation bit and the
+/// power limits change only through writes, so they are read after a write
+/// and served from memory in between: a routine poll costs the 11 sensor
+/// reads and nothing more.
+#[derive(Debug)]
+pub struct Poller {
+    activated: bool,
+    limits: [u8; 3],
 }
 
-fn read(c: &mut Controller<'_>) -> uwec::Result<Reading> {
-    Ok(Reading { status: c.status()?, gpu: uwctl::gpu::read(0).ok(), activated: c.activated()?, limits: c.power_limits()? })
+impl Poller {
+    /// Reads the activation bit and the power limits once.
+    pub fn new(c: &mut Controller<'_>) -> uwec::Result<Self> {
+        Ok(Self { activated: c.activated()?, limits: c.power_limits()? })
+    }
+
+    /// One turn of the EC thread: carry out `req` (or only read, when it is
+    /// `None`) and end with a fresh [`Event::Reading`] as long as the EC
+    /// answers.
+    pub fn turn(&mut self, c: &mut Controller<'_>, req: Option<Request>, wait: &impl Fn(Duration), emit: &impl Fn(Event)) {
+        if let Some(req) = req {
+            let outcome = match req {
+                Request::Refresh => None,
+                Request::SetMode(mode) => Some(switch_mode(c, mode, wait, emit)),
+                Request::Boost(on) => Some(boost(c, on, wait)),
+            };
+            if let Some(outcome) = outcome {
+                emit(Event::Finished(outcome));
+            }
+        }
+        match self.read(c, req.is_some()) {
+            Ok(reading) => emit(Event::Reading(Box::new(reading))),
+            Err(e) => emit(Event::Finished(Err(format!("cannot read the EC: {e}")))),
+        }
+    }
+
+    /// The sensors, and after a request also the activation bit and the
+    /// power limits.
+    fn read(&mut self, c: &mut Controller<'_>, after_request: bool) -> uwec::Result<Reading> {
+        let status = c.status()?;
+        let gpu = uwctl::gpu::read(0).ok();
+        if after_request {
+            self.activated = c.activated()?;
+            self.limits = c.power_limits()?;
+        }
+        Ok(Reading { status, gpu, activated: self.activated, limits: self.limits })
+    }
 }
 
 /// An EC error in the words the panel's one status line has room for; the
@@ -213,6 +245,7 @@ fn switch_mode(
     wait: &impl Fn(Duration),
     emit: &impl Fn(Event),
 ) -> Result<String, String> {
+    emit(Event::Progress(format!("switching to {}", mode.as_str())));
     let mut table = 0usize;
     let result = c.switch_mode(mode, wait, |_, _, o| {
         // the table's bytes share one progress line per 16 of them, written or already equal
@@ -278,38 +311,32 @@ mod tests {
     use std::collections::BTreeMap;
     use uwec::Result;
 
-    /// A GM5TGEO that answers every address (0 where nothing is set).
-    struct FakeEc(BTreeMap<u16, u8>);
+    /// A GM5TGEO that answers every address (0 where nothing is set) and
+    /// remembers what was read.
+    #[derive(Default)]
+    struct FakeEc {
+        mem: BTreeMap<u16, u8>,
+        reads: std::rc::Rc<std::cell::RefCell<Vec<u16>>>,
+    }
 
     impl uwec::EcTransport for FakeEc {
         fn name(&self) -> &'static str {
             "fake"
         }
         fn read(&mut self, addr: u16) -> Result<u8> {
-            Ok(self.0.get(&addr).copied().unwrap_or(0))
+            self.reads.borrow_mut().push(addr);
+            Ok(self.mem.get(&addr).copied().unwrap_or(0))
         }
         fn write(&mut self, addr: u16, value: u8) -> Result<()> {
-            self.0.insert(addr, value);
+            self.mem.insert(addr, value);
             Ok(())
         }
     }
 
-    /// Events collected through `Fn` closures, read back afterwards.
-    #[derive(Default)]
-    struct Events(RefCell<Vec<Event>>);
-
-    impl Events {
-        fn emit(&self) -> impl Fn(Event) + '_ {
-            |e| self.0.borrow_mut().push(e)
-        }
-        fn all(&self) -> Vec<Event> {
-            self.0.borrow().clone()
-        }
-    }
-
     fn fake() -> FakeEc {
-        FakeEc(
-            [
+        FakeEc {
+            reads: Default::default(),
+            mem: [
                 (regs::PROJECT_ID, 0x10),
                 (regs::BIOS_PROJECT_ID, 0x36),
                 (regs::MODULE_ID, 0x90),
@@ -332,7 +359,20 @@ mod tests {
             ]
             .into_iter()
             .collect(),
-        )
+        }
+    }
+
+    /// Events collected through `Fn` closures, read back afterwards.
+    #[derive(Default)]
+    struct Events(RefCell<Vec<Event>>);
+
+    impl Events {
+        fn emit(&self) -> impl Fn(Event) + '_ {
+            |e| self.0.borrow_mut().push(e)
+        }
+        fn all(&self) -> Vec<Event> {
+            self.0.borrow().clone()
+        }
     }
 
     #[test]
@@ -341,7 +381,7 @@ mod tests {
         let events = Events::default();
         {
             let mut c = Controller::new(&mut t).unwrap();
-            step(&mut c, None, &|_| {}, &events.emit());
+            Poller::new(&mut c).unwrap().turn(&mut c, None, &|_| {}, &events.emit());
         }
         let events = events.all();
         assert_eq!(events.len(), 1);
@@ -388,6 +428,28 @@ mod tests {
         assert_eq!(last, Some(uwec::OperatingMode::Office), "{events:?}");
     }
 
+    #[test]
+    fn a_routine_poll_reads_the_sensors_only_and_a_request_the_rest() {
+        let mut t = fake();
+        let log = t.reads.clone();
+        let reads_of = |addr: u16| log.borrow().iter().filter(|a| **a == addr).count();
+        let events = Events::default();
+        {
+            let mut c = Controller::new(&mut t).unwrap();
+            let mut poller = Poller::new(&mut c).unwrap();
+            log.borrow_mut().clear();
+            poller.turn(&mut c, None, &|_| {}, &events.emit());
+            assert_eq!((reads_of(regs::AP_EXIST), reads_of(regs::PL1)), (0, 0), "the activation bit and the limits are served from memory");
+            assert_eq!(log.borrow().len(), 11, "exactly the sensor reads");
+            log.borrow_mut().clear();
+            poller.turn(&mut c, Some(Request::Refresh), &|_| {}, &events.emit());
+            assert_eq!((reads_of(regs::AP_EXIST), reads_of(regs::PL1)), (1, 1), "after a request they are read again");
+            let Event::Reading(r) = &events.all()[1] else { panic!() };
+            assert!(r.activated);
+            assert_eq!(r.limits, [80, 80, 165]);
+        }
+    }
+
     #[cfg(not(feature = "writes"))]
     #[test]
     fn without_the_writes_feature_a_write_request_is_answered_not_written() {
@@ -395,14 +457,15 @@ mod tests {
         let events = Events::default();
         {
             let mut c = Controller::new(&mut t).unwrap();
-            step(&mut c, Some(Request::SetMode(Mode::Office)), &|_| {}, &events.emit());
-            step(&mut c, Some(Request::Boost(true)), &|_| {}, &events.emit());
+            let mut poller = Poller::new(&mut c).unwrap();
+            poller.turn(&mut c, Some(Request::SetMode(Mode::Office)), &|_| {}, &events.emit());
+            poller.turn(&mut c, Some(Request::Boost(true)), &|_| {}, &events.emit());
         }
         let events = events.all();
         assert_eq!(events[0], Event::Finished(Err("this build cannot write to the EC".into())));
         assert!(matches!(events[1], Event::Reading(_)));
         assert_eq!(events[2], Event::Finished(Err("this build cannot write to the EC".into())));
-        assert_eq!(t.0[&regs::FAN_MODE], 0x00, "nothing was written");
+        assert_eq!(t.mem[&regs::FAN_MODE], 0x00, "nothing was written");
     }
 
     #[cfg(feature = "writes")]
@@ -411,12 +474,12 @@ mod tests {
         let mut t = fake();
         // the state after a boot without the OEM console
         for a in [regs::AP_EXIST, regs::PL1, regs::PL2, regs::PL4] {
-            t.0.insert(a, if a == regs::AP_EXIST { 0x02 } else { 0 });
+            t.mem.insert(a, if a == regs::AP_EXIST { 0x02 } else { 0 });
         }
         let events = Events::default();
         {
             let mut c = Controller::new(&mut t).unwrap();
-            step(&mut c, Some(Request::SetMode(Mode::Gaming)), &|_| {}, &events.emit());
+            Poller::new(&mut c).unwrap().turn(&mut c, Some(Request::SetMode(Mode::Gaming)), &|_| {}, &events.emit());
         }
         let events = events.all();
         assert!(events.iter().any(|e| matches!(e, Event::Progress(p) if p.contains("0x785"))), "{events:?}");
@@ -425,6 +488,6 @@ mod tests {
         let Event::Reading(r) = &events[events.len() - 1] else { panic!("{events:?}") };
         assert!(r.activated);
         assert_eq!(r.limits, [80, 80, 165]);
-        assert_eq!(t.0[&regs::AP_EXIST], 0x03);
+        assert_eq!(t.mem[&regs::AP_EXIST], 0x03);
     }
 }

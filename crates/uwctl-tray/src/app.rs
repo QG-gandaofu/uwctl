@@ -28,7 +28,7 @@ use uwec::OperatingMode;
 use uwctl_tray::{
     autostart,
     icon::{Colour, fan_icon},
-    locks::{self, LockKey, LockStates},
+    locks::{self, LockKey, LockStates, Settler},
     log::Log,
     panel::{Action, Choice, Panel},
     place::{self, Rect},
@@ -46,11 +46,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// The panel's size in points.
 const PANEL: (f64, f64) = (320.0, 214.0);
 /// The lock-key announcement's size in points, how long it stays and how
-/// often the keys are looked at.
+/// often the keys are looked at; a change counts only once it has lasted
+/// `LOCK_SETTLE`.
 const OSD: (f64, f64) = (236.0, 64.0);
 const OSD_FOR: Duration = Duration::from_millis(1600);
 const OSD_LIFT: f64 = 72.0;
-const LOCK_POLL: Duration = Duration::from_millis(150);
+const LOCK_POLL: Duration = Duration::from_millis(100);
+const LOCK_SETTLE: Duration = Duration::from_millis(350);
 /// A click on the tray this soon after the panel closed by itself only
 /// closed it (the click that closes a focused window is the tray's own).
 const JUST_HIDDEN: Duration = Duration::from_millis(300);
@@ -243,17 +245,15 @@ pub fn run() -> ExitCode {
         })
         .detach();
         // The lock keys are looked at on this thread, where a key press is
-        // already in the past when it is seen.
+        // already in the past when it is seen. A change is announced only
+        // once it has lasted: a remapped key toggles its lock twice per
+        // press, which is no change.
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let mut previous = read_locks();
+            let mut settler = Settler::new(LOCK_SETTLE);
+            settler.start(read_locks());
             loop {
                 cx.background_executor().timer(LOCK_POLL).await;
-                let now = read_locks();
-                let changes = now.changes_from(previous);
-                previous = now;
-                if changes.is_empty() {
-                    continue;
-                }
+                let Some(changes) = settler.observe(read_locks(), Instant::now()) else { continue };
                 if announcement.update(cx, |osd, window, cx| osd.announce(&changes, window, cx)).is_err() {
                     break;
                 }

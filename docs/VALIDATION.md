@@ -394,3 +394,56 @@ the time (the panel had been stopped six minutes before the machine went
 to standby, an hour before the bug check). The same machine has display
 watchdog live dumps from 2026-10-22 and 2026-11-03, long before uwctl
 existed.
+
+## 13. How fast the EC can be, and what the fan curves do
+
+**One register access costs 125–130 ms and accesses do not overlap.**
+`crates/uwctl/examples/wmi_parallel.rs` read the 96-byte fan table with 1,
+2, 4 and 8 WMI connections at once: 12.5 s and 12.5 s sequential, 12.1 s
+with 2, 4 and 8 connections (`logs\wmi-parallel.txt`). The time is the
+firmware's; only the number of accesses can be cut.
+
+A mode switch as first written made about 160 accesses (about 30 s): the
+six profile registers read for the plan, the 96 table bytes each read
+before anything was written, the 44 differing bytes written and read back,
+the re-check. Since 0.2.1 the controller remembers the table it last read
+or wrote in full and checked: a later switch reads four sentinel bytes
+(`0xF03`, `0xF08`, `0xF28`, `0xF5D`: the two tables differ there, and so
+does a table the EC was reset to), writes only the bytes that differ —
+each still read back — and leaves the table alone when it already is the
+mode's. That is about 110 accesses, or 14 s; the command-line tool, a
+one-shot process, keeps the full read. Timed on the machine:
+`logs\install-and-time.log` (pending at the time of writing).
+
+**The OEM fan tables** (`crates/uwec/src/tables.rs`), as curves:
+
+| CPU temperature | below 53 °C | 53 | 57 | 61 | 65 | 69 | 73 | 77 | 81 | 85 °C and above |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Gaming duty | 0 % | 30 | 30 | 35 | 45 | 48 | 50 | 55 | 70 | 85 % |
+| Office duty | 0 % | 30 | 30 | 35 | 45 | 48 | 50 | 55 | 55 | 55 % |
+
+Office reaches its levels at 53, 57, 59, 61, 63, 65, 67 and 69 °C. The
+GPU table follows the same shape (Gaming: 0 % below 53 °C, 30 % at 53,
+45 % at 58, 55 % at 65, 70 % at 68, 85 % at 70 °C; Office 15 points lower
+and capped at 55 %). Each level is left 4–5 °C below where it was entered,
+so the fans do not hunt. The top of the Gaming curve is 85 %; only Fan
+Boost reaches 100 %.
+
+**What that cools** (`scripts\launch-fan-load-test.ps1`, every thread of
+the i7-11800H at 100 % for 150 s, a reading every 5 s; the table gives the
+steady state, the last minute):
+
+| Mode | CPU | CPU fan | GPU (idle) |
+|---|---|---|---|
+| Gaming, 80 W, the curve | **95 °C** from the 8th second on | 5170 rpm, 85 % (reached at 13 s) | 57 → 66 °C |
+| Gaming, 80 W, Fan Boost | **95 °C** | 5830 rpm, 100 % | 54 → 57 °C |
+| Office, 35 W, the curve | **75–77 °C** | 3670 rpm, 55 % | 56 → 59 °C |
+
+With the fans at 100 % the CPU is at 95 °C exactly as with 85 %: at 80 W
+the temperature is the processor's own throttle point (it holds it by
+reducing its frequency), not something the curve decides. A curve that
+went to 100 % would add noise and no cooling at full load; it could only
+lower temperatures at loads between the two, where the processor is not
+at its throttle point. After the load the CPU was at 81 °C after 12 s,
+71 °C after 24 s and 68 °C after 48 s (Gaming) or 63–65 °C after 36–60 s
+(Office). The transcripts are in `logsan-load-test.log`.

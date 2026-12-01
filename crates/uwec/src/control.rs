@@ -188,8 +188,13 @@ pub fn is_fan_table(addr: u16) -> bool {
 
 /// Unhook the table in RAM from the fan control, so that it can be rewritten
 /// while the EC runs on its built-in curve.
-const DETACH_TABLE: PlannedWrite =
-    PlannedWrite { addr: regs::FAN_CTRL_7C6, mask: regs::FAN_CTRL_7C6_BIT_CUSTOM_TABLE, value: 0x00, what: "fan table: detach" };
+const DETACH_TABLE: PlannedWrite =    PlannedWrite { addr: regs::FAN_CTRL_7C6, mask: regs::FAN_CTRL_7C6_BIT_CUSTOM_TABLE, value: 0x00, what: "fan table: detach" };
+
+/// Offsets in the fan table that a switch looks at before it trusts what it
+/// knows about the table: the two modes differ there, and so does a table
+/// the EC was reset to (all zero).
+const SENTINELS: [usize; 4] = [0x03, 0x08, 0x28, 0x5D];
+
 
 /// Tell the EC that a control application is present: bit 0 of `0x741`,
 /// nothing else. After a boot in which the OEM console never ran the bit is
@@ -234,6 +239,11 @@ fn mode_byte(mode: Mode) -> PlannedWrite {
 pub struct Controller<'a> {
     t: &'a mut dyn EcTransport,
     pub identity: Identity,
+    /// The fan table the EC held when this controller last read or wrote
+    /// every byte of it and checked the result. One EC access costs about
+    /// 128 ms, so a switch that starts from this knowledge reads no table
+    /// byte before writing it.
+    known_table: Option<[u8; tables::TABLE_BYTES]>,
 }
 
 impl<'a> Controller<'a> {
@@ -247,7 +257,21 @@ impl<'a> Controller<'a> {
                 identity.project_id
             )));
         }
-        Ok(Self { t, identity })
+        Ok(Self { t, identity, known_table: None })
+    }
+
+    /// Whether the controller knows the fan table in the EC (it does after
+    /// a switch it checked, or a [`Controller::fan_table_mismatches`] that
+    /// found nothing).
+    #[must_use]
+    pub fn table_is_known(&self) -> bool {
+        self.known_table.is_some()
+    }
+
+    /// Drop what is believed about the fan table: the next switch reads
+    /// every byte before writing.
+    pub fn forget_table(&mut self) {
+        self.known_table = None;
     }
 
     pub fn read(&mut self, addr: u16) -> Result<u8> {
@@ -310,11 +334,33 @@ impl<'a> Controller<'a> {
         } else {
             Some(self.activate()?.pop().expect("the activation plan has one register"))
         };
+        // what is known about the fan table is only used when the EC still
+        // shows it at the sentinel bytes (it may have been reset, or
+        // something else may have changed the table)
+        if let Some(table) = self.known_table {
+            if !self.sentinel_bytes_match(&table)? {
+                self.known_table = None;
+            }
+        }
         let plan = self.plan_mode(mode)?;
-        let outcomes = self.apply_with(&plan, |done, total, o| progress(done, total, o))?;
+        let known = self.known_table;
+        let outcomes = self.apply_believing(&plan, &|addr| believed_byte(addr, known), |done, total, o| progress(done, total, o))?;
         wait(SETTLE);
         let mismatches = self.profile_mismatches(mode)?;
+        // every byte written was read back; the rest was either read in this
+        // switch or known from one that was checked
+        self.known_table = if mismatches.is_empty() { Some(*mode.fan_table()) } else { None };
         Ok(ModeSwitch { activation, outcomes, mismatches })
+    }
+
+    /// Whether the EC holds the known table's bytes at the [`SENTINELS`].
+    fn sentinel_bytes_match(&mut self, table: &[u8; tables::TABLE_BYTES]) -> Result<bool> {
+        for &i in &SENTINELS {
+            if self.t.read(table_address(i))? != table[i] {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Fan Boost on or off, then up to [`BOOST_POLLS`] pauses until the EC's
@@ -342,22 +388,24 @@ impl<'a> Controller<'a> {
     }
 
     /// Plan a mode switch the way the OEM console does it: power limits,
-    /// fan-control bits, the fan table unhooked, rewritten byte for byte
-    /// and hooked back, and the mode byte last.
+    /// fan-control bits, the fan table unhooked, rewritten and hooked back,
+    /// and the mode byte last. When the table is not known every one of its
+    /// bytes is in the plan and is read before anything is written; when
+    /// it is known only the bytes that differ are, and when it already is
+    /// the mode's table none is (the table is only hooked back).
     pub fn plan_mode(&mut self, mode: Mode) -> Result<Vec<PlannedWrite>> {
         let p = mode.profile();
+        let target = mode.fan_table();
         let what = match mode {
             Mode::Gaming => "fan table: gaming",
             Mode::Office => "fan table: office",
         };
         let mut plan = limit_writes(p).to_vec();
-        plan.push(DETACH_TABLE);
-        plan.extend(mode.fan_table().iter().enumerate().map(|(i, &byte)| PlannedWrite {
-            addr: *FAN_TABLE_RANGE.start() + u16::try_from(i).expect("the table has 96 bytes"),
-            mask: 0xFF,
-            value: byte,
-            what,
-        }));
+        let bytes = table_writes(self.known_table.as_ref(), target, what);
+        if !bytes.is_empty() {
+            plan.push(DETACH_TABLE);
+            plan.extend(bytes);
+        }
         plan.push(attach_table(p));
         plan.push(mode_byte(mode));
         Ok(plan)
@@ -377,6 +425,20 @@ impl<'a> Controller<'a> {
     pub fn apply_with(
         &mut self,
         plan: &[PlannedWrite],
+        progress: impl FnMut(usize, usize, &WriteOutcome),
+    ) -> Result<Vec<WriteOutcome>> {
+        self.apply_believing(plan, &|_| None, progress)
+    }
+
+    /// [`Controller::apply_with`] for a plan built on knowledge: `believed`
+    /// gives the value a register is known to hold from a write this
+    /// controller checked earlier, and such a register is not read before
+    /// it is written (it is read back after, like every write). A belief
+    /// that turns out wrong costs nothing: the byte is written regardless.
+    pub fn apply_believing(
+        &mut self,
+        plan: &[PlannedWrite],
+        believed: &impl Fn(u16) -> Option<u8>,
         mut progress: impl FnMut(usize, usize, &WriteOutcome),
     ) -> Result<Vec<WriteOutcome>> {
         for w in plan {
@@ -391,7 +453,10 @@ impl<'a> Controller<'a> {
         }
         let mut outcomes = Vec::with_capacity(plan.len());
         for (index, w) in plan.iter().enumerate() {
-            let before = self.t.read(w.addr)?;
+            let before = match believed(w.addr) {
+                Some(known) => known,
+                None => self.t.read(w.addr)?,
+            };
             let next = w.resulting_byte(before);
             let outcome = if next == before {
                 WriteOutcome { addr: w.addr, before, after: before, written: false }
@@ -432,19 +497,46 @@ impl<'a> Controller<'a> {
         Ok(mismatches)
     }
 
-    /// Offsets of the fan table that differ from the table of `mode`.
+    /// Offsets of the fan table that differ from the table of `mode`. When
+    /// there are none, the table is known from here on.
     pub fn fan_table_mismatches(&mut self, mode: Mode) -> Result<Vec<usize>> {
         let table = mode.fan_table();
         let mut mismatches = Vec::new();
         for (i, &want) in table.iter().enumerate() {
-            let addr = *FAN_TABLE_RANGE.start() + u16::try_from(i).expect("the table has 96 bytes");
+            let addr = table_address(i);
             let now = self.t.read(addr)?;
             if now != want {
                 mismatches.push(i);
             }
         }
+        self.known_table = if mismatches.is_empty() { Some(*table) } else { None };
         Ok(mismatches)
     }
+}
+
+fn table_address(index: usize) -> u16 {
+    *FAN_TABLE_RANGE.start() + u16::try_from(index).expect("the table has 96 bytes")
+}
+
+/// The writes for the fan table bytes at which `target` differs from what
+/// the EC is known to hold; with nothing known, every byte.
+fn table_writes(
+    known: Option<&[u8; tables::TABLE_BYTES]>,
+    target: &[u8; tables::TABLE_BYTES],
+    what: &'static str,
+) -> Vec<PlannedWrite> {
+    target
+        .iter()
+        .enumerate()
+        .filter(|(i, &byte)| known.is_none_or(|have| have[*i] != byte))
+        .map(|(i, &byte)| PlannedWrite { addr: table_address(i), mask: 0xFF, value: byte, what })
+        .collect()
+}
+
+/// What a switch may take a register for: a byte of a known fan table.
+fn believed_byte(addr: u16, known: Option<[u8; tables::TABLE_BYTES]>) -> Option<u8> {
+    let index = usize::from(addr.checked_sub(*FAN_TABLE_RANGE.start())?);
+    known?.get(index).copied()
 }
 
 #[cfg(test)]
@@ -946,6 +1038,177 @@ mod tests {
             assert_eq!(seen, vec![(1, 1, regs::FAN_MODE)]);
         });
         assert_eq!(t.writes, vec![(regs::FAN_MODE, 0x40)]);
+    }
+
+    #[test]
+    fn with_the_table_known_a_switch_plans_only_the_differing_bytes() {
+        driving(gaming_state(), |c| {
+            assert!(!c.table_is_known());
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+            assert!(c.table_is_known());
+            let plan = c.plan_mode(Mode::Office).unwrap();
+            assert_eq!(plan.iter().filter(|w| is_fan_table(w.addr)).count(), 44, "only the bytes that differ");
+        });
+    }
+
+    #[test]
+    fn a_believed_table_byte_is_written_without_being_read_first_and_read_back_after() {
+        let t = driving(gaming_state(), |c| {
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+            let plan = c.plan_mode(Mode::Office).unwrap();
+            let known = Some(*Mode::Gaming.fan_table());
+            let out = c.apply_believing(&plan, &|addr| believed_byte(addr, known), |_, _, _| {}).unwrap();
+            assert_eq!(out.iter().filter(|o| is_fan_table(o.addr) && o.written).count(), 44);
+        });
+        let table_writes = t.writes.iter().filter(|(a, _)| is_fan_table(*a)).count();
+        let table_reads = t.reads.iter().filter(|a| is_fan_table(**a)).count();
+        assert_eq!(table_writes, 44);
+        // the 96 reads are the check that made the table known; after it only the read-backs
+        assert_eq!(table_reads, tables::TABLE_BYTES + 44, "the only reads of table bytes are the read-backs");
+        assert_eq!(t.mem[&0xF00], tables::OFFICE[0]);
+        assert_eq!(t.mem[&0xF5F], tables::OFFICE[95]);
+    }
+
+    #[test]
+    fn the_second_switch_skips_exactly_the_ninety_six_reads_of_the_table() {
+        let with_knowledge = driving(gaming_state(), |c| {
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            c.switch_mode(Mode::Gaming, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+        });
+        let without = driving(gaming_state(), |c| {
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            c.forget_table();
+            c.switch_mode(Mode::Gaming, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+        });
+        // the table bytes are not read before they are written, less the four sentinel bytes that are read first
+        assert_eq!(without.reads.len() - with_knowledge.reads.len(), tables::TABLE_BYTES - SENTINELS.len());
+        assert_eq!(without.writes, with_knowledge.writes, "the same bytes are written either way");
+        assert_eq!(with_knowledge.mem[&0xF00], tables::GAMING[0]);
+    }
+
+    #[test]
+    fn a_wrong_belief_costs_nothing_the_byte_is_written_anyway() {
+        let mut t = gaming_state();
+        t.mem.insert(0xF20, 0x77); // not what a controller would believe about the gaming table
+        let t = driving(t, |c| {
+            assert_eq!(c.fan_table_mismatches(Mode::Gaming).unwrap().len(), 1);
+            assert!(!c.table_is_known(), "a table with a differing byte is not known");
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Office).unwrap().is_empty());
+        });
+        assert_eq!(t.mem[&0xF20], tables::OFFICE[0x20]);
+    }
+
+    #[test]
+    fn when_the_table_already_is_the_modes_nothing_of_it_is_touched() {
+        let t = driving(gaming_state(), |c| {
+            c.switch_mode(Mode::Gaming, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.table_is_known());
+            let plan = c.plan_mode(Mode::Gaming).unwrap();
+            assert!(plan.iter().all(|w| !is_fan_table(w.addr)), "no table byte in the plan");
+            assert!(!plan.iter().any(|w| w.addr == regs::FAN_CTRL_7C6 && w.value == 0), "and no unhook");
+            let out = c.apply(&plan).unwrap();
+            assert!(out.iter().all(|o| !o.written));
+        });
+        // only the first, full switch wrote anything: the unhook and rehook of its table rewrite
+        assert_eq!(t.writes, vec![(regs::FAN_CTRL_7C6, 0x00), (regs::FAN_CTRL_7C6, 0x04)]);
+    }
+
+    #[test]
+    fn a_switch_that_fails_its_check_forgets_the_table() {
+        let mut t = gaming_state();
+        t.revert_after_readback = Some((regs::PL4, 165));
+        driving(t, |c| {
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+            let s = c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            assert_eq!(s.mismatches.len(), 1);
+            assert!(!c.table_is_known());
+        });
+    }
+
+    #[test]
+    fn a_checked_switch_makes_the_table_known() {
+        driving(gaming_state(), |c| {
+            assert!(!c.table_is_known());
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.table_is_known());
+            c.forget_table();
+            assert!(!c.table_is_known());
+        });
+    }
+
+    #[test]
+    fn believed_bytes_answer_only_for_table_addresses() {
+        let known = Some(tables::GAMING);
+        assert_eq!(believed_byte(0xF00, known), Some(tables::GAMING[0]));
+        assert_eq!(believed_byte(0xF5F, known), Some(tables::GAMING[95]));
+        assert_eq!(believed_byte(regs::PL1, known), None, "never for a register outside the table");
+        assert_eq!(believed_byte(0xEFF, known), None);
+        assert_eq!(believed_byte(0xF60, known), None);
+        assert_eq!(believed_byte(0xF00, None), None);
+        let writes = table_writes(Some(&tables::GAMING), &tables::OFFICE, "t");
+        assert_eq!(writes.len(), 44);
+        assert!(writes.iter().all(|w| tables::OFFICE[table_index_of(w.addr)] == w.value && tables::GAMING[table_index_of(w.addr)] != w.value));
+        assert_eq!(table_writes(Some(&tables::GAMING), &tables::GAMING, "t").len(), 0);
+        assert_eq!(table_writes(None, &tables::GAMING, "t").len(), 96);
+    }
+
+    fn table_index_of(addr: u16) -> usize {
+        usize::from(addr - *FAN_TABLE_RANGE.start())
+    }
+
+    #[test]
+    fn the_sentinels_tell_the_modes_apart_and_a_reset_table() {
+        for i in SENTINELS {
+            assert_ne!(tables::GAMING[i], tables::OFFICE[i], "offset {i:#x}");
+            assert!(tables::GAMING[i] != 0 && tables::OFFICE[i] != 0, "offset {i:#x}: a reset table is all zero");
+        }
+    }
+
+    #[test]
+    fn a_table_the_ec_was_reset_to_is_noticed_before_it_is_trusted() {
+        // one controller throughout: what is known about the table lives in it
+        let mut t = gaming_state();
+        let table_writes = {
+            let mut c = Controller::new(&mut t).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+            assert!(c.table_is_known());
+            // the EC lost its RAM: the table is all zero, as after a boot without the OEM console
+            for a in FAN_TABLE_RANGE {
+                c.t.write(a, 0).unwrap();
+            }
+            let mut table_writes = 0;
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, o| {
+                if is_fan_table(o.addr) && o.written {
+                    table_writes += 1;
+                }
+            })
+            .unwrap();
+            assert!(c.fan_table_mismatches(Mode::Office).unwrap().is_empty(), "every byte was written");
+            table_writes
+        };
+        let non_zero = tables::OFFICE.iter().filter(|&&b| b != 0).count();
+        assert_eq!(table_writes, non_zero, "the whole table, not just the 44 that differ from gaming");
+        assert_eq!(t.mem[&0xF00], tables::OFFICE[0]);
+    }
+
+    #[test]
+    fn a_table_changed_by_someone_else_is_noticed_too() {
+        let mut t = gaming_state();
+        {
+            let mut c = Controller::new(&mut t).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Gaming).unwrap().is_empty());
+        }
+        // another tool wrote the office table meanwhile
+        load_table(&mut t, &tables::OFFICE);
+        let t = driving(t, |c| {
+            c.switch_mode(Mode::Office, &|_| {}, |_, _, _| {}).unwrap();
+            assert!(c.fan_table_mismatches(Mode::Office).unwrap().is_empty());
+        });
+        assert!(t.writes.iter().filter(|(a, _)| is_fan_table(*a)).count() < tables::TABLE_BYTES, "only what was missing");
+        assert_eq!(t.mem[&0xF5D], tables::OFFICE[0x5D]);
     }
 
     #[test]
