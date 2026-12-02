@@ -16,3 +16,14 @@
 
 *.pdb
 Cargo.lock.bak
+
+# what `make` in kernel/ leaves behind
+/kernel/*.o
+/kernel/*.ko
+/kernel/*.mod
+/kernel/*.mod.c
+/kernel/.*.cmd
+/kernel/.cache.mk
+/kernel/modules.order
+/kernel/Module.symvers
+/kernel/Module.markers

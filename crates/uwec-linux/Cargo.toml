@@ -1,0 +1,18 @@
+[package]
+name = "uwec-linux"
+description = "Linux transport for uwec: the EC through the uwec kernel module (/dev/uwec)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Without this feature the transport cannot write to the EC at all.
+writes = []
+
+[dependencies]
+uwec.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

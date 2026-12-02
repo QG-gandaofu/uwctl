@@ -47,16 +47,32 @@ Not reachable through WMI: the firmware methods `SMRW` (limit table) and
 Sources: Linux `Documentation/wmi/devices/uniwill-laptop.rst`;
 open-uniwill-cc `uwccd/win/wmiec.py` and `docs/EC/WMI-vs-Driver.md`.
 
-## 2. Access path on Linux (planned, phase 2)
+## 2. Access path on Linux
 
-The same method is reachable from a kernel module through
-`wmi_evaluate_method(GUID_BC, instance 0, method 4, ...)` with the identical
-byte layout (byte 0-1 address, 2-3 data, byte 5 = 1 for read / 0 for write).
-The firmware also exposes ACPI device `INOU0000` with methods `ECRR`/`ECRW`,
-which are faster but limited to addresses up to `0xFFF`. Nothing below has been
-tested on Linux yet.
+`kernel/uwec.c` (GPL-2.0-or-later, a kernel module) shows one register at a
+time as `/dev/uwec` with three ioctls (`kernel/uwec_ioctl.h`);
+`crates/uwec-linux` speaks them and `uwctl` uses it on Linux. The module
+reaches a register by one of two firmware ways and binds to neither device,
+so it can be loaded next to the mainline `uniwill-laptop` driver:
 
-Sources: tuxedo-drivers `src/uniwill_wmi.c`, `src/uniwill_interfaces.h`;
+- **The ACPI methods of device `INOU0000`**, used when they exist: `ECRR`
+  takes the address and returns the byte, `ECRW` takes the address and the
+  value. The mainline driver makes the same calls and keeps 6 ms after each
+  (`UNIWILL_EC_DELAY_US`, the pause the OEM software keeps); the module
+  does the same. This machine's DSDT carries the device and both methods
+  (read from Windows on 2026-12-02, `VALIDATION.md` section 14).
+- **The WMI method**, the fallback and the only one Windows has:
+  `wmi_evaluate_method("ABBC0F6F-8EA1-11D1-00A0-C90629100000", 0, 4, ...)
+  with the same 64-bit `Data` as in section 1, about 125 ms an access.
+
+The node belongs to root. The module is only a pipe — it refuses addresses
+above `0xFFF` and values above `0xFF` and nothing else — so the allow-list
+that decides what may be written is the same `uwec::control` one as on
+Windows. Nothing of this has talked to the EC yet: the first run is on the
+owner's Arch installation (README, "Linux").
+
+Sources: Linux `drivers/platform/x86/uniwill/uniwill-acpi.c` (a regmap over
+`ECRR`/`ECRW`), tuxedo-drivers `src/uniwill_wmi.c`,
 open-uniwill-cc `kernel/uwcc.c`; the kernel document above.
 
 ## 3. Register map
@@ -77,7 +93,7 @@ per-generation variation has been reported.
 | `0x78E` | EC_CAPS | bit 4 RGB light bar, bit 6 RamFan 1.5, bit 7 LED vendor | verified: `0x6C` (RamFan 1.5 set) |
 | `0x742` | EC_CAPS | bit 5 = Type-C charging priority | observed: `0x02` |
 | `0x49F` | ADAPTER_CAPS | bit 1 = Turbo mode supported; bits 3..6 adapter power code | observed: `0x00` (bit 1 clear, see open questions) |
-| `0x741` | AP_EXIST | bit 0 = EC activation, "a control application is present". **While it is clear the EC drops every power limit written to it**; Fan Boost, the fan table, `0x7C5` and `0x7C6` are kept without it. Bit 7 is set by the EC and follows `0x7C5` bit 7; bit 1 is the EC's own | verified: `0x83` while the OEM service runs, `0x02` after a boot without it; `uwctl` sets bit 0 and nothing else (`uwctl activate`, `VALIDATION.md` section 9) |
+| `0x741` | AP_EXIST | bit 0 = EC activation, "a control application is present". **While it is clear the EC drops every power limit written to it**; Fan Boost, the fan table, `0x7C5` and `0x7C6` are kept without it. Bit 7 is set by the EC and follows `0x7C5` bit 7; bit 1 is the EC's own | verified: `0x83` while the OEM service runs, `0x02` after a boot without it; `uwctl` sets bit 0 and nothing else (`uwctl activate`, `VALIDATION.md` section 9). The mainline Linux driver calls this bit `ENABLE_MANUAL_CTRL`, sets it when it probes and clears it at shutdown |
 
 Project numbers seen in the sources: `0x01` GI, `0x02` GJ, `0x03` GK,
 `0x04` GICN, `0x05` GJCN, `0x06` GK5CN_X, `0x07` GK7CN_S,
@@ -211,7 +227,7 @@ The table names no CPU or GPU temperature register.
 
 | Source | Licence | Use |
 |---|---|---|
-| Linux: `Documentation/wmi/devices/uniwill-laptop.rst` | GPL-2.0+ | protocol facts |
+| Linux: `Documentation/wmi/devices/uniwill-laptop.rst`, `drivers/platform/x86/uniwill/uniwill-acpi.c` | GPL-2.0+ | protocol facts (the `uniwill-laptop` driver's way to the EC is the model for the `uwec` module's calls; no code copied) |
 | open-uniwill-cc: `uwccd/regs.py`, `uwccd/win/wmiec.py`, `uwccd/fan.py`, `docs/EC/*.md` | MIT | protocol facts, register descriptions, the project-number table |
 | tuxedo-drivers: `src/uniwill_wmi.c`, `src/uniwill_keyboard.h`, `src/tuxedo_io/*` | GPL-2.0+ | behaviour reference only |
 | MechControl-RE: `src/*.cpp`, `Profiles/MECHREVO/GK7NXXR.json` | none | behaviour reference only; nothing copied |
@@ -235,6 +251,10 @@ Copies of the files consulted are in `docs/refs/` for offline reading.
   changes bit 0 of `0x741` only; `mode` does the same first when that bit
   is clear.
 - Never write `0x759`/`0x75A`, `0x780`, `0x781`, or bit 4 of `0x7C5`.
+- On Linux the same rules apply unchanged: `kernel/uwec.c` passes any
+  address up to `0xFFF` through and checks nothing else, so the one place
+  that decides what may be written stays `uwec::control`, and `/dev/uwec`
+  stays root-only (misc device, mode 0600).
 - EC registers reset when power is removed, so a full shutdown undoes most
   of what a run could have changed.
 - First write test: `VALIDATION.md`, section 7.

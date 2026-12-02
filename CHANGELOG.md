@@ -2,6 +2,21 @@
 
 All notable changes to uwctl.
 
+## Unreleased
+
+### Added
+- Linux: `kernel/` holds `uwec`, a small kernel module (GPL-2.0-or-later)
+  that reaches the EC through the firmware's ACPI methods (`ECRR` / `ECRW`
+  of `INOU0000`, about 6 ms an access instead of the WMI method's 125 ms,
+  which remains as the fallback) and shows it as `/dev/uwec`;
+  `crates/uwec-linux` is the transport over it, and on Linux `uwctl` uses
+  that transport with the same commands as on Windows (`instances` stays
+  Windows-only). Not yet run on hardware: the module has not been compiled
+  and the first run on Arch is pending.
+- The mainline `uniwill-laptop` driver's use of the activation bit
+  (`0x741` bit 0, there `ENABLE_MANUAL_CTRL`) is recorded in
+  `docs/VALIDATION.md` §14 and `docs/PROTOCOL.md`.
+
 ## 0.2.1 — 2026-12-02
 
 ### Fixed

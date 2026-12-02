@@ -13,7 +13,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use uwec::{regs, EcTransport, Identity, OperatingMode, Status};
-use uwec_win::{NAMESPACE, WmiTransport};
+
+/// The EC transport of this platform: ACPI-WMI on Windows, the `uwec` kernel
+/// module on Linux.
+#[cfg(windows)]
+use uwec_win::WmiTransport as Transport;
+#[cfg(not(windows))]
+use uwec_linux::LinuxTransport as Transport;
 
 #[cfg(feature = "writes")]
 mod write_cmds;
@@ -21,8 +27,10 @@ mod write_cmds;
 use write_cmds::{ModeArg, OnOff};
 use uwctl::gpu;
 
-#[cfg(feature = "writes")]
+#[cfg(all(feature = "writes", windows))]
 const BUILD_NOTE: &str = "boost, activate and mode write to the EC, need --yes for every write, and are refused while the OEM console's service runs";
+#[cfg(all(feature = "writes", not(windows)))]
+const BUILD_NOTE: &str = "boost, activate and mode write to the EC and need --yes for every write";
 #[cfg(not(feature = "writes"))]
 const BUILD_NOTE: &str = "read-only build: no command writes to the EC";
 
@@ -34,7 +42,7 @@ const BUILD_NOTE: &str = "read-only build: no command writes to the EC";
     after_help = BUILD_NOTE
 )]
 struct Cli {
-    /// Also append the output to this file (the only way to capture an elevated run)
+    /// Also append the output to this file (on Windows the only way to capture an elevated run)
     #[arg(short, long, global = true)]
     out: Option<PathBuf>,
 
@@ -60,6 +68,7 @@ enum Command {
         command: Raw,
     },
     /// List the WMI instances that expose the EC
+    #[cfg(windows)]
     Instances {
         /// Read register 0x740 (project id) through every instance
         #[arg(long)]
@@ -214,6 +223,8 @@ fn hint(err: &anyhow::Error) -> Option<String> {
         Some("run uwctl from an elevated (administrator) prompt; the EC WMI method refuses everyone else".into())
     } else if text.contains("no WMI EC interface") {
         Some("this firmware does not expose root\\WMI\\AcpiTest_MULong: stop here and report".into())
+    } else if text.contains("the uwec module is not loaded") {
+        Some("build and load it first: sudo kernel/install.sh from the source tree (see the Linux section of the README)".into())
     } else {
         None
     }
@@ -223,13 +234,13 @@ fn run(cli: Cli) -> Result<()> {
     let mut report = Report::new(cli.out.clone());
     match cli.command {
         Command::Id => {
-            let mut t = WmiTransport::connect()?;
+            let mut t = Transport::connect()?;
             let started = Instant::now();
             let id = Identity::read(&mut t)?;
             cmd_id(&mut report, &id, &t, started, cli.timing);
         }
         Command::Status => {
-            let mut t = WmiTransport::connect()?;
+            let mut t = Transport::connect()?;
             let started = Instant::now();
             let s = Status::read(&mut t)?;
             cmd_status(&mut report, &s, started, cli.timing);
@@ -237,7 +248,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Gpu => cmd_gpu(&mut report)?,
         Command::Raw { command } => match command {
             Raw::Read { address } => {
-                let mut t = WmiTransport::connect()?;
+                let mut t = Transport::connect()?;
                 let started = Instant::now();
                 for a in &address {
                     match t.read(a.0) {
@@ -253,9 +264,9 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 let n = usize::from(end.0 - start.0) + 1;
                 if n > 4096 {
-                    bail!("refusing to read {n} registers at once (limit 4096; one read takes about 125 ms over WMI)");
+                    bail!("refusing to read {n} registers at once (limit 4096; over WMI one read takes about 125 ms)");
                 }
-                let mut t = WmiTransport::connect()?;
+                let mut t = Transport::connect()?;
                 let mut buf: Vec<Option<u8>> = vec![None; n];
                 let mut failures = 0usize;
                 let started = Instant::now();
@@ -286,6 +297,7 @@ fn run(cli: Cli) -> Result<()> {
                 timing_line(&mut report, cli.timing, n, started);
             }
         },
+        #[cfg(windows)]
         Command::Instances { probe } => cmd_instances(&mut report, probe)?,
         #[cfg(feature = "writes")]
         Command::Boost { state, yes, coexist } => write_cmds::boost(&mut report, state == OnOff::On, yes, coexist)?,
@@ -306,14 +318,26 @@ fn timing_line(report: &mut Report, enabled: bool, reads: usize, started: Instan
     report.line(format!("timing          {reads} reads in {ms:.0} ms ({per:.0} ms per read)"));
 }
 
-fn cmd_id(r: &mut Report, id: &Identity, t: &WmiTransport, started: Instant, timing: bool) {
+/// The lines `uwctl id` starts with. On Windows they name the WMI instance
+/// that answers.
+#[cfg(windows)]
+fn transport_rows(r: &mut Report, t: &Transport) {
+    r.line(format!("{:<16}{}  ({}\\AcpiTest_MULong.GetSetULong)", "transport", t.name(), uwec_win::NAMESPACE));
+    r.line(format!("{:<16}{}", "instance", t.instance().name));
+}
+
+#[cfg(not(windows))]
+fn transport_rows(r: &mut Report, t: &Transport) {
+    r.line(format!("{:<16}{}", "transport", t.describe()));
+}
+
+fn cmd_id(r: &mut Report, id: &Identity, t: &Transport, started: Instant, timing: bool) {
     macro_rules! row {
         ($key:literal, $($arg:tt)*) => {{
             r.line(format!("{:<16}{}", $key, format!($($arg)*)));
         }};
     }
-    row!("transport", "{}  ({}\\AcpiTest_MULong.GetSetULong)", t.name(), NAMESPACE);
-    row!("instance", "{}", t.instance().name);
+    transport_rows(r, t);
     let project = match (id.project_name(), id.project_name_if_doubled()) {
         (Some(n), _) => format!("0x{:02X}  {n}  (documented project)", id.project_id),
         (None, Some(n)) => format!("0x{:02X}  = {n} stored x 2  (documented project)", id.project_id),
@@ -386,15 +410,18 @@ fn cmd_gpu(r: &mut Report) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn cmd_instances(r: &mut Report, probe: bool) -> Result<()> {
-    let instances = WmiTransport::list_instances(NAMESPACE)?;
+    use uwec_win::NAMESPACE;
+
+    let instances = Transport::list_instances(NAMESPACE)?;
     if instances.is_empty() {
         bail!("no {NAMESPACE}\\AcpiTest_MULong instances: this firmware exposes no WMI EC interface");
     }
     for (i, inst) in instances.iter().enumerate() {
         let mut line = format!("{i}: {}   [{}]", inst.name, inst.path);
         if probe {
-            let outcome = WmiTransport::with_instance(NAMESPACE, inst.clone()).and_then(|mut t| t.read(regs::PROJECT_ID));
+            let outcome = Transport::with_instance(NAMESPACE, inst.clone()).and_then(|mut t| t.read(regs::PROJECT_ID));
             match outcome {
                 Ok(v) => {
                     let _ = write!(line, "   ->  0x740 = 0x{v:02X}");

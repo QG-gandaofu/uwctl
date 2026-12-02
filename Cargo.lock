@@ -6444,6 +6444,7 @@ dependencies = [
  "libc",
  "serde_json",
  "uwec",
+ "uwec-linux",
  "uwec-win",
  "windows-sys 0.61.2",
 ]
@@ -6466,6 +6467,14 @@ dependencies = [
 [[package]]
 name = "uwec"
 version = "0.2.1"
+
+[[package]]
+name = "uwec-linux"
+version = "0.2.1"
+dependencies = [
+ "libc",
+ "uwec",
+]
 
 [[package]]
 name = "uwec-win"

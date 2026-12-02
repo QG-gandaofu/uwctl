@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/uwec", "crates/uwec-win", "crates/uwctl", "crates/uwctl-tray"]
+members = ["crates/uwec", "crates/uwec-win", "crates/uwec-linux", "crates/uwctl", "crates/uwctl-tray"]
 # the installer embeds the built executables and is built after them
 exclude = ["packaging/uwctl-setup"]
 
@@ -13,6 +13,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 uwec = { path = "crates/uwec" }
 uwec-win = { path = "crates/uwec-win" }
+uwec-linux = { path = "crates/uwec-linux" }
 uwctl = { path = "crates/uwctl" }
 
 [profile.release]

@@ -10,9 +10,7 @@ use anyhow::{Result, bail};
 use clap::ValueEnum;
 use uwec::control::{Controller, Mode, PlannedWrite, WriteOutcome, is_fan_table};
 use uwec::{Status, FAN_TABLE_BYTES};
-use uwec_win::WmiTransport;
-
-use crate::{Report, cmd_status};
+use crate::{Report, Transport, cmd_status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum OnOff {
@@ -137,7 +135,7 @@ fn show_outcomes(r: &mut Report, outcomes: &[WriteOutcome]) {
 
 /// One line on stderr for every register that was written and a progress
 /// line for every 16 table bytes: a mode switch reads more than a hundred
-/// registers, about half a minute over WMI.
+/// registers, about half a minute over WMI and a few seconds on Linux.
 fn note_progress(table_checked: &mut usize, o: &WriteOutcome) {
     if is_fan_table(o.addr) {
         *table_checked += 1;
@@ -173,7 +171,7 @@ fn elapsed(r: &mut Report, started: Instant) {
 /// EC reports Fan Boost as running or stopped.
 pub fn boost(r: &mut Report, on: bool, yes: bool, coexist: bool) -> Result<()> {
     let started = Instant::now();
-    let mut t = WmiTransport::connect()?;
+    let mut t = Transport::connect()?;
     {
         let mut c = Controller::new(&mut t)?;
         board_line(r, &c);
@@ -204,7 +202,7 @@ pub fn boost(r: &mut Report, on: bool, yes: bool, coexist: bool) -> Result<()> {
 /// the EC keeps it.
 pub fn activate(r: &mut Report, yes: bool, coexist: bool) -> Result<()> {
     let started = Instant::now();
-    let mut t = WmiTransport::connect()?;
+    let mut t = Transport::connect()?;
     {
         let mut c = Controller::new(&mut t)?;
         board_line(r, &c);
@@ -230,7 +228,7 @@ pub fn activate(r: &mut Report, yes: bool, coexist: bool) -> Result<()> {
 pub fn mode(r: &mut Report, m: ModeArg, yes: bool, coexist: bool) -> Result<()> {
     let mode = Mode::from(m);
     let started = Instant::now();
-    let mut t = WmiTransport::connect()?;
+    let mut t = Transport::connect()?;
     {
         let mut c = Controller::new(&mut t)?;
         board_line(r, &c);

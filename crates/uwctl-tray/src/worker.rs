@@ -402,7 +402,7 @@ mod tests {
         ));
         assert_eq!(denied, "the EC only answers administrators: start uwctl-tray elevated");
         let other = explain(EcError::Comm);
-        assert!(other.contains("0xFEFEFEFE"), "{other}");
+        assert!(other.contains("communication failure"), "{other}");
     }
 
     #[test]

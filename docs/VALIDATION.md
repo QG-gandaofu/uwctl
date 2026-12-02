@@ -478,3 +478,54 @@ lower temperatures at loads between the two, where the processor is not
 at its throttle point. After the load the CPU was at 81 °C after 12 s,
 71 °C after 24 s and 68 °C after 48 s (Gaming) or 63–65 °C after 36–60 s
 (Office). The transcripts are in `logs\fan-load-test.log`.
+
+## 14. The Linux path (found from Windows; not yet run against the EC)
+
+**The firmware has the fast path.** PnP lists `ACPI\INOU0000\0`, and the
+DSDT read from `HKLM\HARDWARE\ACPI` (345,645 bytes;
+`GetSystemFirmwareTable` does not list the DSDT on this build) holds the
+device and its methods: `INOU0000` at 0x50187, `ECRR` at 0x50459, `ECRW`
+three times (2026-12-02). The mainline driver,
+`drivers/platform/x86/uniwill/uniwill-acpi.c`, read the same day, reads
+with `acpi_evaluate_integer(handle, "ECRR", [reg])` — more than `U8_MAX`
+is an error — writes with `acpi_evaluate_object(handle, "ECRW", [reg,
+value])`, and keeps 6 ms after each access (`UNIWILL_EC_DELAY_US`).
+
+**The activation bit has a second witness.** The mainline driver names
+`0x741` bit 0 `ENABLE_MANUAL_CTRL`: `uniwill_ec_init` sets it when the
+driver probes, and it is cleared at shutdown and on remove. The bit found
+by experiment in section 9 is the one the kernel driver sets too.
+
+**The mainline driver does not know this model.** `uniwill_dmi_table` has
+no MECHREVO and no GM5TGEO entry (there is a `force` module parameter), so
+on this machine it neither loads nor interferes. It offers hwmon, LEDs,
+battery charge limits and hotkeys, no performance modes and no fan tables,
+and writes none of `0x751`, `0x783..0x785`, `0x7C5`, `0x7C6`.
+
+**What was built for it:** `kernel/` — the module, the ioctl header, a
+Makefile, `dkms.conf`, `install.sh` — and `crates/uwec-linux`; on Linux the
+command line uses that transport (`PROTOCOL.md` section 2).
+
+**What was checked here (2026-12-02):**
+
+- The ioctl numbers and the register struct, printed by a C program that
+  includes `kernel/uwec_ioctl.h` (gcc in WSL): `0x80045500`, `0xC0085501`,
+  `0x40085502`; size 8; offsets 0 and 4 — the values `uwec-linux` asserts
+  in its own tests.
+- The test programs cross-built from Windows for
+  `x86_64-unknown-linux-musl` (rust-lld, `-C link-self-contained=yes`) and
+  run in WSL (kernel 6.18.33): `uwec` 59, `uwctl` 11 + 3, `uwec-linux` 8 —
+  all passed, among them the ioctl calls against `/dev/null` and the
+  "module not loaded" message.
+- The Linux `uwctl` built the same way: `--help` has no `instances`
+  command and carries the Linux build note; `id` and `raw read` end in
+  "no /dev/uwec: the uwec module is not loaded" with the hint that follows.
+- `cargo check --target x86_64-unknown-linux-gnu` for the whole workspace,
+  all targets, with and without the write features: clean.
+
+**Not checked here:** the module has never been compiled — this machine
+has no kernel headers (the WSL distros' `/lib/modules/<release>/build` is
+a dangling link) — and nothing has talked to the EC from Linux. The first
+compile is `kernel/install.sh` on Arch; the first run is the sequence in
+the README. At 6 ms an access a mode switch should take about 1.5 s (212
+accesses) instead of 27 s.

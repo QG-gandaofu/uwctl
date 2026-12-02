@@ -13,7 +13,7 @@
 | 写：`boost on/off`（电源键旁那个 OEM 风扇键的功能） | 已在真机验证，效果与按键一致；不需要激活 |
 | 写：`activate`（EC 激活位 `0x741` bit 0） | 已在真机验证：原厂控制台没运行过的开机里这一位是 0，此时功耗墙写了会被 EC 刷回 0；置位后 `mode` 完整生效 |
 | 写：`mode gaming/office`（模式字节、CPU 功耗墙、风扇控制位、对应的风扇曲线表） | 已在真机验证，写入的曲线表与原厂的逐字节一致；一次切换约 33 秒；激活位为 0 时会先自动置位 |
-| Linux | 代码能通过 Linux 目标的编译检查，但还没有 EC 传输层（需要一个内核模块），未在真机上跑过 |
+| Linux：内核模块 `uwec`（`kernel/`）+ 传输层 `uwec-linux` + 同一套命令行 | 已写完；Linux 目标的编译检查和单元测试通过（在 WSL 里跑的）；**还没在真机上跑过**，模块也还没编译过——下一步是在 Arch 上按下面“Linux”一节的顺序实测。走固件的 ACPI 方法，每次访问约 6 毫秒（Windows 的 WMI 方法是 125 毫秒） |
 | 固定风扇转速 `fan <百分比>` | 未做 |
 | 托盘程序 `uwctl-tray`（GPUI 面板 + 托盘图标）：左键弹出面板——CPU/GPU 温度与风扇、办公/游戏、风扇加速；右键菜单；启动时套用模式 | 已在真机验证（提权运行）：游戏 → 办公 → 游戏切换全部通过；用真实鼠标键盘事件做的验收 5 步全过；由登录计划任务自动启动 |
 | 深色 / 浅色 / 跟随系统主题；办公蓝、游戏橙、风扇加速红 | 深色、浅色已截图确认；跟随系统按 Windows 应用主题切换 |
@@ -46,6 +46,12 @@ cargo build --release --manifest-path packaging\uwctl-setup\Cargo.toml          
 ```
 
 产物是 `target\release\uwctl.exe`（命令行）、`target\release\uwctl-tray.exe`（托盘程序）和 `packaging\uwctl-setup\target\release\uwctl-setup.exe`（安装包）。不带 `--features uwctl/writes` 的构建里命令行根本没有写 EC 的代码；托盘程序要求 `uwctl-tray/writes`，否则不会被构建。托盘程序第一次编译要把 GPUI 整个编一遍，本机约 2–3 分钟；安装包必须在上面的程序编完之后再编，它把那两个 exe 嵌进自己。
+
+Linux 上只编命令行（托盘面板没有 Linux 版）：
+
+```sh
+cargo build --release -p uwctl --features uwctl/writes
+```
 
 ## 使用
 
@@ -96,6 +102,50 @@ pwsh -NoProfile -File scripts\launch-install.ps1 -Remove       # 卸载任务并
 
 会弹一次 UAC。安装脚本把 `target\release\` 下的 `uwctl-tray.exe` 和 `uwctl.exe` 复制到 `dist\`，注册计划任务 `uwctl-mode`——登录 30 秒后以最高权限启动 `dist\uwctl-tray.exe`（电池供电时也运行，不设运行时长上限）——然后立刻通过任务把它启动一次作为自测，结果写进 `logs\install.log`。**重新编译之后要再跑一次安装脚本**，`dist\` 里的副本才会更新（它也会先退出正在运行的托盘程序）。
 
+## Linux（Arch）
+
+Linux 这一半是两件东西：内核模块 `uwec`（`kernel/`，GPL-2.0+，不到 300 行）把 EC 的寄存器变成 `/dev/uwec` 上的三个 ioctl；传输层 `uwec-linux` 用它。命令行 `uwctl` 在 Linux 上的命令和 Windows 一样（`id / status / gpu / raw / boost / activate / mode`；`instances` 是 Windows 专用的），寄存器表、白名单、掩码、回读校验都是和 Windows 共用的那份 `uwec` 核心，所以安全模型一模一样。
+
+**它比 Windows 那边快得多。** 模块走固件自己的 ACPI 方法——设备 `INOU0000` 上的 `ECRR`（读）和 `ECRW`（写），内核主线的 `uniwill-laptop` 驱动走的也是这条路——每次访问后等 6 毫秒；WMI 方法每次 125 毫秒。本机的 DSDT 里确实有这个设备和这两个方法（2026-12-02 从 Windows 里读出来的）。按 6 毫秒算，`uwctl mode` 的 212 次访问约 1.5 秒，而不是 30 秒。固件里没有这两个方法的机器，模块会退回 WMI 方法。
+
+**还没在真机上跑过。** 模块在 Windows 上编译不了（没有内核头文件），所以它一次都还没编译过；命令行的 Linux 版本只在不接 EC 的情况下跑过测试。
+
+### 安装
+
+```sh
+# 1. 内核头文件和 dkms（内核是 linux-lts / linux-zen 的话，换成对应的 *-headers）
+sudo pacman -S --needed linux-headers dkms
+
+# 2. 编译并安装模块，设成开机加载
+cd kernel && sudo ./install.sh
+# 成功的话最后是 /dev/uwec 这一行，和 dmesg 里的
+# "uwec: EC access through the ACPI methods of INOU0000 (/dev/uwec, root only); project id 0x10"
+
+# 3. 编译命令行
+cd .. && cargo build --release -p uwctl --features uwctl/writes
+```
+
+卸载模块：`sudo dkms remove uwec/0.2.1 --all && sudo rm /etc/modules-load.d/uwec.conf`。内核升级后 dkms 会自动重编。手动装一次、不用 dkms 也行：`cd kernel && make && sudo make install && sudo modprobe uwec`。
+
+### 第一次测试，按这个顺序
+
+每一步的输出都留下来（加 `--out 文件名` 可以把输出另存一份）。第 1–3 步只读。
+
+1. `sudo target/release/uwctl id`——`project id` 应是 `0x10 GK7NXXR`，`transport` 一行写明走的是 ACPI 方法。
+2. `sudo target/release/uwctl status`——和 `sensors`、`nvidia-smi` 对一下温度。
+3. `sudo target/release/uwctl --timing raw dump 0x700 0x7FF --format pairs`——看每次访问多少毫秒（预期 6–10）。
+4. `sudo target/release/uwctl mode gaming`（**不带** `--yes`）——只打印计划。确认无误再 `--yes`；风扇会有一两秒的变化，正常。
+5. `sudo target/release/uwctl mode office --yes`，再 `mode gaming --yes`——输出里的功耗上限应是 35/35/110 W 和 80/80/165 W，各带一行 `elapsed`。
+
+`modprobe uwec use_wmi=1` 强制走 WMI 方法，可以对比两条路的速度。
+
+### 注意
+
+- `/dev/uwec` 属于 root。模块只是一根管子，哪些寄存器可写由 `uwctl` 的白名单决定，所以别把这个设备改成普通用户可读写。
+- 内核主线的 `uniwill-laptop` 驱动机型表里没有这一款，不会自动加载；以后加上了也不冲突——模块只调用 `INOU0000` 的方法，不绑定它。
+- Secure Boot 开着的话，自己编的模块要签过名才肯加载。
+- 显卡读数走 `libnvidia-ml.so.1`，没装 NVIDIA 驱动时 `gpu` 一栏显示不可用，其余照常。
+
 ## 托盘程序 `uwctl-tray`
 
 一个常驻的小程序（GPUI 画的窗口 + 系统托盘图标），要以管理员身份运行——EC 的 WMI 接口只应答管理员，所以由登录计划任务启动，而不是直接双击。
@@ -130,6 +180,8 @@ pwsh -NoProfile -File scripts\launch-install.ps1 -Remove       # 卸载任务并
 ```text
 crates/uwec        核心库：寄存器表、WMI 数据编码、模式与曲线表、写入控制（不含任何 I/O）
 crates/uwec-win    Windows 传输层：ACPI-WMI（root\WMI\AcpiTest_MULong.GetSetULong）
+crates/uwec-linux  Linux 传输层：/dev/uwec（下面那个内核模块的设备）；ioctl 号在 src/ioctl.rs，与 kernel/uwec_ioctl.h 一致
+kernel/            Linux 内核模块 uwec（GPL-2.0+）：经 INOU0000 的 ECRR/ECRW（或 WMI 方法）访问一个寄存器，/dev/uwec 的 ioctl；Makefile、dkms.conf、install.sh
 crates/uwctl       命令行；显卡读取（NVML）也在这里，作为库供托盘程序复用
 crates/uwctl-tray  托盘程序：EC 线程（worker）、面板视图模型、弹出位置、图标、主题、锁定键状态、自启动任务、设置、日志；GPUI 窗口在 app.rs（仅 Windows）
 packaging/uwctl-setup  安装包：把两个程序嵌进一个 exe，装到 Program Files、注册登录任务、登记卸载项（独立的工作区，在上面的程序编完之后再编）
@@ -143,10 +195,26 @@ scripts/           提权运行的测试脚本、小工具
 ## 测试
 
 ```powershell
-cargo test --workspace --features uwctl/writes --features uwctl-tray/writes   # 全部（103 个）
+cargo test --workspace --features uwctl/writes --features uwctl-tray/writes   # 全部（122 个）
 cargo clippy --workspace --all-targets --features uwctl/writes --features uwctl-tray/writes
-cargo check --workspace --target x86_64-unknown-linux-gnu --features uwctl/writes
+cargo check --workspace --all-targets --target x86_64-unknown-linux-gnu --features uwctl/writes --features uwctl-tray/writes   # Linux 目标只做类型检查
 ```
+
+在 Windows 上也能把 Linux 的测试程序真正跑起来（需要 WSL）：用自带的 `rust-lld` 交叉编出静态的 musl 程序，再放进 WSL 执行——
+
+```powershell
+rustup target add x86_64-unknown-linux-musl   # 一次
+$env:PATH = "$(rustc --print sysroot)\lib\rustlib\x86_64-pc-windows-msvc\bin;$env:PATH"
+$env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld"; $env:RUSTFLAGS = "-C link-self-contained=yes"
+cargo test --target x86_64-unknown-linux-musl -p uwec-linux -p uwec -p uwctl --features uwctl/writes --no-run   # 打印出每个程序的路径
+```
+
+```sh
+# 在 WSL 里
+/mnt/e/uwctl/target/x86_64-unknown-linux-musl/debug/build/uwec-linux/<hash>/out/uwec_linux-<hash>
+```
+
+`uwec-linux` 里只有在 Linux 上才编译的那几个测试（对着 `/dev/null` 发 ioctl、模块没加载时的提示）就是这样跑过的。内核模块不在这套测试里：它要内核头文件，只能在 Linux 上编。
 
 真机上的测试脚本都要管理员权限，各自带一个 `launch-*.ps1`（弹一次 UAC 并等待）：
 
@@ -165,13 +233,13 @@ cargo check --workspace --target x86_64-unknown-linux-gnu --features uwctl/write
 
 ## 许可
 
-代码以 **MIT 许可证**发布（见 `LICENSE`）。实现只借鉴了 MIT 许可的项目和 Linux 内核文档里的接口事实，没有复制任何 GPL 项目或无许可证项目的代码。
+用户态代码（`crates/`、`packaging/`）以 **MIT 许可证**发布（见 `LICENSE`）。`kernel/` 下的内核模块是 **GPL-2.0+**（内核接口要求），和用户态分开许可。实现只借鉴了 MIT 许可的项目和 Linux 内核文档/源码里的接口事实，没有复制任何 GPL 项目或无许可证项目的代码。
 
 ## 参考来源
 
 | 来源 | 许可证 | 用途 |
 |---|---|---|
-| Linux 内核文档 `Documentation/wmi/devices/uniwill-laptop.rst` | GPL-2.0+ | 接口事实 |
+| Linux 内核文档 `Documentation/wmi/devices/uniwill-laptop.rst`，及主线驱动 `drivers/platform/x86/uniwill/uniwill-acpi.c` | GPL-2.0+ | 接口事实：`GetSetULong` 的格式、`INOU0000` 的 `ECRR`/`ECRW`、`0x741` bit 0 的含义 |
 | [open-uniwill-cc](https://github.com/aspidovss/open-uniwill-cc) | MIT | 接口事实、寄存器说明 |
 | [tuxedo-drivers](https://github.com/tuxedocomputers/tuxedo-drivers) | GPL-2.0+ | 仅作行为参考 |
 | [MechControl-RE](https://github.com/Liddo-kun/MechControl-RE) | 无 | 仅作行为参考 |

@@ -9,17 +9,18 @@ license.workspace = true
 [features]
 default = []
 # Enables the `boost` and `mode` commands (which still need --yes for every write).
-writes = ["uwec-win/writes"]
+writes = ["uwec-win/writes", "uwec-linux/writes"]
 
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1"
 uwec.workspace = true
-uwec-win.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+uwec-win.workspace = true
 windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader"] }
 
 [target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
+uwec-linux.workspace = true

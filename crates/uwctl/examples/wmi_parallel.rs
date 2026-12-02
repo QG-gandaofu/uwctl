@@ -4,16 +4,26 @@
 //!
 //!   cargo build --release -p uwctl --example wmi_parallel
 //!   scripts\launch-wmi-parallel.ps1
+#[cfg(windows)]
 use std::time::Instant;
 
+#[cfg(windows)]
 use uwec::EcTransport;
+#[cfg(windows)]
 use uwec_win::WmiTransport;
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("wmi_parallel measures the Windows WMI transport; there is nothing to measure here");
+}
+
+#[cfg(windows)]
 fn read_share(addresses: Vec<u16>) -> Vec<(u16, u8)> {
     let mut transport = WmiTransport::connect().expect("the EC through WMI");
     addresses.into_iter().map(|a| (a, transport.read(a).expect("a register read"))).collect()
 }
 
+#[cfg(windows)]
 fn main() {
     let table: Vec<u16> = (0xF00..=0xF5F).collect();
     for workers in [1usize, 1, 2, 4, 8] {
