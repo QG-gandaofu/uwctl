@@ -6437,7 +6437,7 @@ dependencies = [
 
 [[package]]
 name = "uwctl"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6450,7 +6450,7 @@ dependencies = [
 
 [[package]]
 name = "uwctl-tray"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "futures",
@@ -6465,11 +6465,11 @@ dependencies = [
 
 [[package]]
 name = "uwec"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "uwec-win"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "uwec",

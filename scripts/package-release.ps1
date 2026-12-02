@@ -21,7 +21,8 @@ $zip = Join-Path $out "uwctl-$version-win64.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 Remove-Item $stage -Recurse -Force
-$sums = Get-ChildItem $out -File | Where-Object Name -ne "SHA256SUMS.txt" | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+# only this version's two files, whatever else lies in the folder
+$sums = foreach ($f in $setupOut, $zip) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
 $sums | Out-File (Join-Path $out "SHA256SUMS.txt") -Encoding ascii
 "uwctl $version"
 Get-ChildItem $out -File | ForEach-Object { "{0,-40} {1,12:N0} bytes" -f $_.Name, $_.Length }

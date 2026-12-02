@@ -60,7 +60,8 @@ $code = Run $setup "--silent"
 Expect ($code -eq 0) "installer exit code 0"
 State "after the final install"
 Expect ([bool](Get-Process uwctl-tray -ErrorAction SilentlyContinue)) "the panel is running"
-Expect ((& "C:\Program Files\uwctl\uwctl.exe" --version) -match "0\.2\.0") "uwctl.exe reports version 0.2.0"
+$version = (Select-String -Path (Join-Path (Split-Path $PSScriptRoot) "Cargo.toml") -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+Expect ((& "C:\Program Files\uwctl\uwctl.exe" --version) -match [regex]::Escape($version)) "uwctl.exe reports version $version"
 
 ""
 "RESULT: $(if ($fail) { "FAILED ($fail)" } else { "all checks passed" })"

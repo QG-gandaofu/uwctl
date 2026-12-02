@@ -411,9 +411,40 @@ or wrote in full and checked: a later switch reads four sentinel bytes
 (`0xF03`, `0xF08`, `0xF28`, `0xF5D`: the two tables differ there, and so
 does a table the EC was reset to), writes only the bytes that differ —
 each still read back — and leaves the table alone when it already is the
-mode's. That is about 110 accesses, or 14 s; the command-line tool, a
-one-shot process, keeps the full read. Timed on the machine:
-`logs\install-and-time.log` (pending at the time of writing).
+mode's. The command-line tool, a one-shot process, keeps the full read.
+
+Counted on the plan (Office ↔ Gaming, the 44 differing bytes):
+
+| Switch | Accesses | At 128 ms |
+|---|---|---|
+| 0.2.0, every switch | 212 (316 after a boot) | 27 s (40 s) |
+| 0.2.1, first in a process, the table has to change | 212 | 27 s |
+| 0.2.1, first in a process, the table already is the mode's | 110 | 14 s |
+| 0.2.1, a later switch in the tray | 120 | 15 s |
+
+The 120: 1 for the activation bit, 4 sentinels, 7 registers read, written
+and read back (21), 88 for the 44 table bytes, 6 for the check after the
+600 ms settle.
+
+**Timed on the machine** (`scripts\launch-install-and-time.ps1`,
+2026-12-01 16:06; `logs\tray-timing.log` has every line to the second):
+
+| What | 0.2.0 | 0.2.1 |
+|---|---|---|
+| At start, the mode applied already (gaming → gaming) | 17 s | 18 s |
+| At start, from the other mode (office → gaming) | 31 s | 31 s |
+| At start, after a boot without the OEM console (empty table) | 43 s | not timed (the same 316 accesses) |
+| A later switch in the tray | 30 s | **17–18 s** |
+
+Measured from "starting" or from the end of the read-out that follows
+the previous write to "write finished"; the demo instance's first switch
+was queued behind its start-up apply (requested at 16:06:53, begun at
+16:07:22, applied at 16:07:39; the next one 16:07:42 → 16:07:59). The
+per-access time on the machine comes out at 135–140 ms here, a little
+above the 128 ms of the sequential read. What remains is the 88 accesses
+of the table: writing its bytes without reading each back would take a
+switch to about 10 s, at the price of the check that caught the EC
+dropping values before; not done.
 
 **The OEM fan tables** (`crates/uwec/src/tables.rs`), as curves:
 
@@ -446,4 +477,4 @@ went to 100 % would add noise and no cooling at full load; it could only
 lower temperatures at loads between the two, where the processor is not
 at its throttle point. After the load the CPU was at 81 °C after 12 s,
 71 °C after 24 s and 68 °C after 48 s (Gaming) or 63–65 °C after 36–60 s
-(Office). The transcripts are in `logsan-load-test.log`.
+(Office). The transcripts are in `logs\fan-load-test.log`.

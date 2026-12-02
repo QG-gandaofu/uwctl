@@ -23,19 +23,34 @@ $p = Start-Process -FilePath $tray -ArgumentList @("--demo", "--quit-after", "11
 $null = $p.WaitForExit(170000)
 "demo instance exit code: $($p.ExitCode)"
 $lines = Get-Content $log
-$lines | Where-Object { $_ -match "switching to|write finished|request" } | ForEach-Object { "  $_" }
-# the time from "switching to" to the following "write finished"
+$lines | Where-Object { $_ -match "starting|switching to|write finished|request|reading" } | ForEach-Object { "  $_" }
+# Every switch is measured from the moment the EC thread was free for it:
+# the request, or the end of the read-out that followed the previous write
+# when the request had to wait behind it. The start-up apply has no request
+# line; a result that matches no queued request is that one and counts from
+# "starting". (The log has whole seconds.)
+function Stamp([string]$line) { [datetime]::Parse(([regex]::Match($line, "^(?<t>\S+)Z ")).Groups[1].Value).ToUniversalTime() }
+$free = Stamp $lines[0]
+$queue = [System.Collections.Generic.List[object]]::new()
 $switches = @()
-for ($i = 0; $i -lt $lines.Count; $i++) {
-  if ($lines[$i] -match "^(?<t>\S+)Z switching to (?<m>\w+)") {
-    $t0 = [datetime]::Parse($matches.t).ToUniversalTime(); $m = $matches.m
-    for ($j = $i + 1; $j -lt $lines.Count; $j++) {
-      if ($lines[$j] -match "^(?<t>\S+)Z write finished, ok (?<ok>\w+)") {
-        $t1 = [datetime]::Parse($matches.t).ToUniversalTime()
-        $switches += "{0}: {1:N1} s, ok {2}" -f $m, ($t1 - $t0), $matches.ok
-        break
-      }
+foreach ($line in $lines) {
+  if ($line -match "Z request SetMode\((?<m>\w+)\)") {
+    $queue.Add([pscustomobject]@{ t = Stamp $line; m = $matches.m })
+  } elseif ($line -match "Z write finished, ok (?<ok>\w+): (?<m>\w+) mode applied") {
+    $m = $matches.m; $ok = $matches.ok
+    $at = -1
+    for ($q = 0; $q -lt $queue.Count; $q++) { if ($queue[$q].m -eq $m) { $at = $q; break } }
+    $from = $free
+    $label = "$m (start-up apply)"
+    if ($at -ge 0) {
+      if ($queue[$at].t -gt $from) { $from = $queue[$at].t }
+      $label = $m
+      $queue.RemoveAt($at)
     }
+    $switches += "{0}: {1:N0} s, ok {2}" -f $label, ((Stamp $line) - $from).TotalSeconds, $ok
+    $free = Stamp $line
+  } elseif ($line -match "Z reading:") {
+    $free = Stamp $line
   }
 }
 "switch durations: " + ($switches -join " | ")

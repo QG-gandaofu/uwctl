@@ -2,6 +2,31 @@
 
 All notable changes to uwctl.
 
+## 0.2.1 — 2026-12-02
+
+### Fixed
+- Lock-key announcements acted like a key-press detector when Caps Lock is
+  remapped (PowerToys Keyboard Manager and the like): the remapped key
+  toggles its lock once on press and once on release, so every press showed
+  On and then Off. A change is now announced only after it has held for
+  350 ms.
+
+### Changed
+- Faster mode switches in the tray. The controller remembers the fan table
+  it last checked, looks at four sentinel bytes before trusting it, and
+  then writes only the 44 bytes that differ from the mode's table — each
+  still read back. A later switch takes 17–18 s instead of 30 s; the first
+  one after start is as before (18 s when the mode is already applied, 31 s
+  from the other mode). `uwctl mode`, a one-shot process, is unchanged.
+- Lighter polling: the 11 sensor reads every 3 s; power limits and the
+  activation bit are re-read only after a write.
+
+### Measured on the target machine
+- Switch timings as above (`docs/VALIDATION.md` §13), the build installed
+  from.
+- Three fan load runs (every thread at 100 % for 150 s) and the EC access
+  time with 1, 2, 4 and 8 connections at once (`docs/VALIDATION.md` §13).
+
 ## 0.2.0 — 2026-12-01
 
 First packaged release: the tray panel, the installer, and the EC
